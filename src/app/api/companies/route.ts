@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma, runTx } from "@/lib/prisma";
+import { runTx } from "@/lib/prisma";
 import { getSessionContext, requireCompanyContext, setActiveCompanyCookie } from "@/lib/auth";
 import { logAudit, seedCompanyChartOfAccounts } from "@/lib/accounting";
 import { getStateName } from "@/lib/states";

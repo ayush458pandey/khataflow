@@ -121,8 +121,34 @@ export function KhataApp() {
   }, [loadWorkspaceData]);
 
   useEffect(() => {
-    void refreshAll();
-  }, [refreshAll]);
+    let cancelled = false;
+    async function init() {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const data = (await res.json().catch(() => null)) as (AuthSession & { error?: string }) | null;
+        if (cancelled) return;
+        if (!res.ok || !data) {
+          throw new Error(data?.error || `Server error (${res.status})`);
+        }
+        setSession(data);
+        if (data.authenticated && data.activeCompany) {
+          await loadWorkspaceData(data.activeRole);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAuthError(err instanceof Error ? err.message : "Could not connect to server");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingAuth(false);
+        }
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadWorkspaceData]);
 
   async function handleSwitchCompany(companyId: string) {
     await fetch("/api/companies/switch", {

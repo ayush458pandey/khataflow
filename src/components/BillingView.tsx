@@ -367,15 +367,15 @@ export function BillingView({
         <table className="w-full text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
             <tr>
-              <th className="text-left py-3 px-4">Date</th>
-              <th className="text-left py-3 px-4">Number</th>
-              <th className="text-left py-3 px-4">{kind === "SALE" ? "Customer" : "Supplier"}</th>
-              <th className="text-left py-3 px-4">GST Type</th>
-              <th className="text-right py-3 px-4">Total</th>
-              <th className="text-right py-3 px-4">Balance Due</th>
-              <th className="text-center py-3 px-4">Status</th>
-              <th className="text-left py-3 px-4">Created By</th>
-              <th className="text-right py-3 px-4">Actions</th>
+              <th className="text-left py-3 px-3">Date</th>
+              <th className="text-left py-3 px-3">Number</th>
+              <th className="text-left py-3 px-3">{kind === "SALE" ? "Customer" : "Supplier"}</th>
+              <th className="hidden xl:table-cell text-left py-3 px-3">GST Type</th>
+              <th className="text-right py-3 px-3">Total</th>
+              <th className="text-right py-3 px-3">Balance Due</th>
+              <th className="text-center py-3 px-3">Status</th>
+              <th className="hidden xl:table-cell text-left py-3 px-3">Created By</th>
+              <th className="text-right py-3 px-3">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -398,32 +398,42 @@ export function BillingView({
                         : "bg-rose-100 text-rose-800";
                 return (
                   <tr key={inv.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                    <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
                       {new Date(inv.date).toLocaleDateString("en-IN")}
                     </td>
-                    <td className="py-3 px-4 font-semibold text-slate-900">{inv.invoiceNo}</td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3 font-semibold text-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => handleInspect(inv.id)}
+                        className="hover:text-emerald-700 underline decoration-slate-300 underline-offset-2"
+                      >
+                        {inv.invoiceNo}
+                      </button>
+                    </td>
+                    <td className="py-3 px-3">
                       <div className="font-medium text-slate-900">{inv.party.name}</div>
                       {inv.party.gstin && (
                         <div className="text-[11px] text-slate-400 font-mono">{inv.party.gstin}</div>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-xs text-slate-600">
+                    <td className="hidden xl:table-cell py-3 px-3 text-xs text-slate-600">
                       {inv.isInterState ? "IGST (Inter-state)" : "CGST + SGST"}
                     </td>
-                    <td className="py-3 px-4 text-right font-semibold tabular-nums">
+                    <td className="py-3 px-3 text-right font-semibold tabular-nums">
                       {formatINR(inv.grandTotal)}
                     </td>
-                    <td className="py-3 px-4 text-right tabular-nums text-slate-700">
+                    <td className="py-3 px-3 text-right tabular-nums text-slate-700">
                       {inv.status === "VOID" ? "—" : formatINR(due)}
                     </td>
-                    <td className="py-3 px-4 text-center">
+                    <td className="py-3 px-3 text-center">
                       <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${badgeClass}`}>
                         {inv.status}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-xs text-slate-500">{inv.createdBy.name}</td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <td className="hidden xl:table-cell py-3 px-3 text-xs text-slate-500">
+                      {inv.createdBy.name}
+                    </td>
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           onClick={() => handleInspect(inv.id)}
@@ -432,6 +442,17 @@ export function BillingView({
                         >
                           <FileText className="w-4 h-4" />
                         </button>
+                        {canBill && inv.status !== "VOID" && (
+                          <button
+                            disabled={busy}
+                            onClick={() => openEditModal(inv)}
+                            title={kind === "SALE" ? "Edit Invoice" : "Edit Purchase Bill"}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs font-medium disabled:opacity-40"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                        )}
                         {canBill && inv.status !== "PAID" && inv.status !== "VOID" && (
                           <button
                             onClick={() => {
@@ -445,16 +466,6 @@ export function BillingView({
                           >
                             <IndianRupee className="w-3.5 h-3.5" />
                             Pay
-                          </button>
-                        )}
-                        {canBill && inv.status !== "VOID" && (
-                          <button
-                            disabled={busy}
-                            onClick={() => openEditModal(inv)}
-                            title={kind === "SALE" ? "Edit Invoice" : "Edit Purchase Bill"}
-                            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-                          >
-                            <Pencil className="w-4 h-4" />
                           </button>
                         )}
                         {canVoid && (
@@ -936,6 +947,19 @@ export function BillingView({
                 Tax Invoice Preview & Accounting Voucher
               </span>
               <div className="flex items-center gap-2">
+                {canBill && selectedInvoice.status !== "VOID" && (
+                  <button
+                    onClick={() => {
+                      const invToEdit = selectedInvoice;
+                      setSelectedInvoice(null);
+                      openEditModal(invToEdit);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    {selectedInvoice.kind === "SALE" ? "Edit Invoice" : "Edit Bill"}
+                  </button>
+                )}
                 <button
                   onClick={() => window.print()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium"

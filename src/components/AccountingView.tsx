@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Layers, Pencil, Plus, Scale, Trash2, X } from "lucide-react";
 import { formatINR, fromPaise, toPaise } from "@/lib/money";
 import type { AccountGroup, LedgerBalance, Role, Voucher } from "@/components/types";
@@ -60,7 +60,7 @@ export function AccountingView({
   const [showLedgerModal, setShowLedgerModal] = useState(false);
   const [editingLedger, setEditingLedger] = useState<LedgerBalance | null>(null);
   const [statement, setStatement] = useState<StatementPayload | null>(null);
-  const [loadingStmt, setLoadingStmt] = useState(false);
+  const loadingStmt = Boolean(statementLedgerId && statement?.ledger.id !== statementLedgerId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -95,24 +95,24 @@ export function AccountingView({
     };
   }, [vLines]);
 
-  async function loadStatement(ledgerId: string) {
-    setLoadingStmt(true);
+  function openStatement(ledgerId: string) {
     onSelectStatement(ledgerId);
-    try {
-      const res = await fetch(`/api/ledgers/${ledgerId}/statement`);
-      if (res.ok) {
-        setStatement(await res.json());
-      }
-    } finally {
-      setLoadingStmt(false);
-    }
   }
 
-  // Trigger load if parent passed statementLedgerId (e.g. from Parties "Khata" button)
-  useMemo(() => {
-    if (statementLedgerId && statement?.ledger.id !== statementLedgerId && !loadingStmt) {
-      void loadStatement(statementLedgerId);
+  useEffect(() => {
+    if (!statementLedgerId) return;
+    let cancelled = false;
+    async function fetchStatement() {
+      const res = await fetch(`/api/ledgers/${statementLedgerId}/statement`);
+      if (!cancelled && res.ok) {
+        const payload = (await res.json()) as StatementPayload;
+        setStatement(payload);
+      }
     }
+    void fetchStatement();
+    return () => {
+      cancelled = true;
+    };
   }, [statementLedgerId]);
 
   function openNewVoucher() {
@@ -451,7 +451,7 @@ export function AccountingView({
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
                         <button
-                          onClick={() => void loadStatement(l.ledgerId)}
+                          onClick={() => openStatement(l.ledgerId)}
                           className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
                         >
                           <BookOpen className="w-3.5 h-3.5" />
