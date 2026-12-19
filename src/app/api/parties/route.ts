@@ -92,3 +92,63 @@ export async function POST(req: Request) {
     return handleApiError(err);
   }
 }
+
+export async function DELETE(req: Request) {
+  try {
+    const { user, company } = await requireCompanyContext("VOID");
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get("id");
+    if (!id) {
+      return NextResponse.json({ error: "Party id is required." }, { status: 400 });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const party = await tx.party.findFirst({
+        where: { id, companyId: company.id },
+        include: { ledger: true },
+      });
+      if (!party) {
+        throw new Error("Party not found.");
+      }
+
+      const invoiceCount = await tx.invoice.count({
+        where: { companyId: company.id, partyId: party.id },
+      });
+      if (invoiceCount > 0) {
+        throw new Error(
+          `Cannot delete "${party.name}" because it has ${invoiceCount} invoice(s)/bill(s).`
+        );
+      }
+
+      if (party.ledger) {
+        const lineCount = await tx.voucherLine.count({
+          where: { ledgerId: party.ledger.id },
+        });
+        if (lineCount > 0) {
+          throw new Error(
+            `Cannot delete "${party.name}" because its ledger has ${lineCount} voucher entry/entries.`
+          );
+        }
+      }
+
+      await tx.party.delete({ where: { id: party.id } });
+      if (party.ledger) {
+        await tx.ledger.delete({ where: { id: party.ledger.id } });
+      }
+
+      await logAudit(tx, {
+        companyId: company.id,
+        userId: user.id,
+        userName: user.name,
+        action: "DELETE",
+        entityType: "PARTY",
+        entityId: party.id,
+        summary: `Deleted party ${party.name} and its unused ledger`,
+      });
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

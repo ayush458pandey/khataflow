@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { setAuthCookies, verifyPassword } from "@/lib/auth";
-import { ensureDemoData } from "@/lib/seed-demo";
 import { handleApiError } from "@/lib/api-response";
 
 export async function POST(req: Request) {
   try {
-    await ensureDemoData();
     const body = (await req.json()) as { email?: string; password?: string };
     const email = body.email?.trim().toLowerCase();
     const password = body.password ?? "";

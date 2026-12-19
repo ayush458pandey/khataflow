@@ -109,9 +109,25 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const { user, company } = await requireCompanyContext("TEAM_ADMIN");
-    const body = (await req.json()) as { membershipId?: string; role?: Role };
-    if (!body.membershipId || !body.role || !VALID_ROLES.has(body.role)) {
-      return NextResponse.json({ error: "Valid membershipId and role are required." }, { status: 400 });
+    const body = (await req.json()) as {
+      membershipId?: string;
+      role?: Role;
+      newPassword?: string;
+    };
+    if (!body.membershipId || (!body.role && !body.newPassword)) {
+      return NextResponse.json(
+        { error: "membershipId and either role or newPassword are required." },
+        { status: 400 }
+      );
+    }
+    if (body.role && !VALID_ROLES.has(body.role)) {
+      return NextResponse.json({ error: "Invalid role." }, { status: 400 });
+    }
+    if (body.newPassword && body.newPassword.length < 6) {
+      return NextResponse.json(
+        { error: "Password must be at least 6 characters." },
+        { status: 400 }
+      );
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -123,7 +139,7 @@ export async function PATCH(req: Request) {
         throw new Error("Team member not found.");
       }
 
-      if (target.role === "OWNER" && body.role !== "OWNER") {
+      if (body.role && target.role === "OWNER" && body.role !== "OWNER") {
         const ownerCount = await tx.membership.count({
           where: { companyId: company.id, role: "OWNER" },
         });
@@ -132,9 +148,16 @@ export async function PATCH(req: Request) {
         }
       }
 
+      if (body.newPassword) {
+        await tx.user.update({
+          where: { id: target.userId },
+          data: { passwordHash: hashPassword(body.newPassword) },
+        });
+      }
+
       const next = await tx.membership.update({
         where: { id: target.id },
-        data: { role: body.role },
+        data: body.role ? { role: body.role } : {},
         include: {
           user: { select: { id: true, name: true, email: true, createdAt: true } },
         },
@@ -144,10 +167,12 @@ export async function PATCH(req: Request) {
         companyId: company.id,
         userId: user.id,
         userName: user.name,
-        action: "ROLE_CHANGE",
+        action: body.role ? "ROLE_CHANGE" : "UPDATE",
         entityType: "MEMBERSHIP",
         entityId: target.id,
-        summary: `Changed ${target.user.name}'s role from ${target.role} to ${body.role}`,
+        summary: body.role
+          ? `Changed ${target.user.name}'s role from ${target.role} to ${body.role}`
+          : `Reset password for ${target.user.name}`,
       });
 
       return next;
@@ -186,6 +211,19 @@ export async function DELETE(req: Request) {
       }
 
       await tx.membership.delete({ where: { id: target.id } });
+      const remainingMemberships = await tx.membership.count({
+        where: { userId: target.userId },
+      });
+      if (remainingMemberships === 0) {
+        // Also revoke global login if the user belongs to no other company
+        const activityCount =
+          (await tx.voucher.count({ where: { createdById: target.userId } })) +
+          (await tx.invoice.count({ where: { createdById: target.userId } })) +
+          (await tx.paymentAllocation.count({ where: { createdById: target.userId } }));
+        if (activityCount === 0) {
+          await tx.user.delete({ where: { id: target.userId } });
+        }
+      }
       await logAudit(tx, {
         companyId: company.id,
         userId: user.id,

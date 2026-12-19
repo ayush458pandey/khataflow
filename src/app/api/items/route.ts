@@ -129,3 +129,39 @@ export async function PATCH(req: Request) {
     return handleApiError(err);
   }
 }
+
+export async function DELETE(req: Request) {
+  try {
+    const { user, company } = await requireCompanyContext("VOID");
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get("id");
+    if (!id) {
+      return NextResponse.json({ error: "Item id is required." }, { status: 400 });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.item.findFirst({
+        where: { id, companyId: company.id },
+      });
+      if (!existing) {
+        throw new Error("Item not found.");
+      }
+
+      await tx.item.delete({ where: { id: existing.id } });
+
+      await logAudit(tx, {
+        companyId: company.id,
+        userId: user.id,
+        userName: user.name,
+        action: "DELETE",
+        entityType: "ITEM",
+        entityId: existing.id,
+        summary: `Deleted inventory item ${existing.name}`,
+      });
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

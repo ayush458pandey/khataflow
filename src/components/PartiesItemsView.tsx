@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, BookOpen, Package, Plus, Users, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Package, Plus, Trash2, Users, X } from "lucide-react";
 import { formatINR } from "@/lib/money";
 import { INDIAN_STATES } from "@/lib/states";
 import type { Item, Party, Role } from "@/components/types";
@@ -22,9 +22,11 @@ export function PartiesItemsView({
   onOpenLedger: (ledgerId: string) => void;
 }) {
   const canEdit = role !== "VIEWER";
+  const canDelete = role === "OWNER" || role === "ACCOUNTANT";
   const [showModal, setShowModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Party form
   const [pName, setPName] = useState("");
@@ -110,9 +112,53 @@ export function PartiesItemsView({
     }
   }
 
+  async function handleDeleteParty(party: Party) {
+    if (!confirm(`Delete party "${party.name}"? This also deletes its unused ledger.`)) return;
+    setActionError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/parties?id=${encodeURIComponent(party.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to delete party");
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not delete party");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteItem(item: Item) {
+    if (!confirm(`Delete item "${item.name}"? Past invoices will keep their item text.`)) return;
+    setActionError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/items?id=${encodeURIComponent(item.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to delete item");
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not delete item");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (mode === "PARTIES") {
     return (
       <div className="space-y-5">
+        {actionError && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+            <span>{actionError}</span>
+            <button onClick={() => setActionError(null)} className="font-bold px-2">
+              ×
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
@@ -147,7 +193,7 @@ export function PartiesItemsView({
                 <th className="text-left py-3 px-4">GSTIN</th>
                 <th className="text-left py-3 px-4">Phone</th>
                 <th className="text-right py-3 px-4">Closing Balance</th>
-                <th className="text-right py-3 px-4">Statement</th>
+                <th className="text-right py-3 px-4">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -176,16 +222,28 @@ export function PartiesItemsView({
                       {p.balanceType === "DR" ? "To Collect (Dr)" : "To Pay (Cr)"}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-right">
-                    {p.ledger && (
-                      <button
-                        onClick={() => onOpenLedger(p.ledger!.id)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        Khata
-                      </button>
-                    )}
+                  <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-2">
+                      {p.ledger && (
+                        <button
+                          onClick={() => onOpenLedger(p.ledger!.id)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          Khata
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          disabled={busy}
+                          onClick={() => void handleDeleteParty(p)}
+                          title="Delete unused party"
+                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -299,6 +357,14 @@ export function PartiesItemsView({
 
   return (
     <div className="space-y-5">
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold px-2">
+            ×
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
@@ -334,6 +400,7 @@ export function PartiesItemsView({
               <th className="text-right py-3 px-4">Purchase Price</th>
               <th className="text-right py-3 px-4">GST %</th>
               <th className="text-right py-3 px-4">Current Stock</th>
+              {canDelete && <th className="text-right py-3 px-4">Actions</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -367,6 +434,18 @@ export function PartiesItemsView({
                       </span>
                     )}
                   </td>
+                  {canDelete && (
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        disabled={busy}
+                        onClick={() => void handleDeleteItem(it)}
+                        title="Delete item"
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  )}
                 </tr>
               );
             })}

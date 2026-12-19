@@ -7,6 +7,15 @@ import { handleApiError } from "@/lib/api-response";
 
 export async function POST(req: Request) {
   try {
+    const userCount = await prisma.user.count();
+    const allowSignup = userCount === 0 || process.env.ALLOW_PUBLIC_SIGNUP === "true";
+    if (!allowSignup) {
+      return NextResponse.json(
+        { error: "Public registration is disabled. Ask the business Owner to create your account." },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as {
       name?: string;
       email?: string;
@@ -73,7 +82,7 @@ export async function POST(req: Request) {
       });
 
       return { user, company };
-    });
+    }, { maxWait: 15000, timeout: 30000 });
 
     await setAuthCookies(result.user.id, result.company.id);
     return NextResponse.json({

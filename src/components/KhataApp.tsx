@@ -174,7 +174,13 @@ export function KhataApp() {
   }
 
   if (!session?.authenticated || !session.activeCompany || !session.activeRole || !session.user) {
-    return <AuthScreen onSuccess={refreshAll} />;
+    return (
+      <AuthScreen
+        onSuccess={refreshAll}
+        setupRequired={Boolean(session?.setupRequired)}
+        allowSignup={Boolean(session?.allowSignup)}
+      />
+    );
   }
 
   const company = session.activeCompany;
@@ -520,7 +526,7 @@ export function KhataApp() {
           <TeamSettingsView
             company={company}
             role={role}
-            currentUserId={session.user.id}
+            currentUser={session.user}
             members={members}
             auditLogs={auditLogs}
             onRefresh={refreshAll}

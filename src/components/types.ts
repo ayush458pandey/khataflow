@@ -24,6 +24,8 @@ export interface MembershipSummary {
 
 export interface AuthSession {
   authenticated: boolean;
+  setupRequired?: boolean;
+  allowSignup?: boolean;
   user?: { id: string; name: string; email: string };
   activeCompany?: Company | null;
   activeRole?: Role | null;
