@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { getSessionContext, requireCompanyContext, setActiveCompanyCookie } from "@/lib/auth";
 import { logAudit, seedCompanyChartOfAccounts } from "@/lib/accounting";
 import { getStateName } from "@/lib/states";
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
 
     const stateCode = body.stateCode || "27";
 
-    const company = await prisma.$transaction(async (tx) => {
+    const company = await runTx(async (tx) => {
       const created = await tx.company.create({
         data: {
           name,
@@ -107,7 +107,7 @@ export async function PATCH(req: Request) {
     };
 
     const stateCode = body.stateCode || company.stateCode;
-    const updated = await prisma.$transaction(async (tx) => {
+    const updated = await runTx(async (tx) => {
       const next = await tx.company.update({
         where: { id: company.id },
         data: {

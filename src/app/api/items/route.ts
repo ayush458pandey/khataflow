@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ItemType } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import { logAudit } from "@/lib/accounting";
 import { handleApiError } from "@/lib/api-response";
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Item name is required." }, { status: 400 });
     }
 
-    const item = await prisma.$transaction(async (tx) => {
+    const item = await runTx(async (tx) => {
       const created = await tx.item.create({
         data: {
           companyId: company.id,
@@ -91,7 +91,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Item id is required." }, { status: 400 });
     }
 
-    const item = await prisma.$transaction(async (tx) => {
+    const item = await runTx(async (tx) => {
       const existing = await tx.item.findFirst({
         where: { id: body.id, companyId: company.id },
       });
@@ -139,7 +139,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Item id is required." }, { status: 400 });
     }
 
-    await prisma.$transaction(async (tx) => {
+    await runTx(async (tx) => {
       const existing = await tx.item.findFirst({
         where: { id, companyId: company.id },
       });

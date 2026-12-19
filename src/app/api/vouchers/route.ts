@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { VoucherType } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import { createBalancedVoucher, logAudit, type VoucherLineInput } from "@/lib/accounting";
 import { handleApiError } from "@/lib/api-response";
@@ -67,7 +67,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const voucher = await prisma.$transaction(async (tx) => {
+    const voucher = await runTx(async (tx) => {
       const ledgerIds = Array.from(new Set(body.lines!.map((l) => l.ledgerId)));
       const validLedgers = await tx.ledger.count({
         where: { companyId: company.id, id: { in: ledgerIds } },

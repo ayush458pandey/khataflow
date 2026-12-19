@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { PaymentMode } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import {
   createBalancedVoucher,
@@ -66,7 +66,7 @@ export async function POST(
       return NextResponse.json({ error: "Payment amount must be greater than zero." }, { status: 400 });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await runTx(async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id, companyId: company.id },
         include: { party: { include: { ledger: true } } },
@@ -168,7 +168,7 @@ export async function DELETE(
     const { user, company } = await requireCompanyContext("VOID");
     const { id } = await context.params;
 
-    const outcome = await prisma.$transaction(async (tx) => {
+    const outcome = await runTx(async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id, companyId: company.id },
         include: { lines: true, payments: true },

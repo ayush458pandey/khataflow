@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Role } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { hashPassword, requireCompanyContext } from "@/lib/auth";
 import { logAudit } from "@/lib/accounting";
 import { handleApiError } from "@/lib/api-response";
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Valid email and role are required." }, { status: 400 });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await runTx(async (tx) => {
       let targetUser = await tx.user.findUnique({ where: { email } });
       let createdNewUser = false;
 
@@ -135,7 +135,7 @@ export async function PATCH(req: Request) {
       );
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
+    const updated = await runTx(async (tx) => {
       const target = await tx.membership.findFirst({
         where: { id: body.membershipId, companyId: company.id },
         include: { user: true },
@@ -221,7 +221,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "membershipId is required." }, { status: 400 });
     }
 
-    await prisma.$transaction(async (tx) => {
+    await runTx(async (tx) => {
       const target = await tx.membership.findFirst({
         where: { id: membershipId, companyId: company.id },
         include: { user: true },

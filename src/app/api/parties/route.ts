@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { PartyType } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import { computeLedgerBalances, createPartyWithLedger, logAudit } from "@/lib/accounting";
 import { getStateName } from "@/lib/states";
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
     const type: PartyType = body.type ?? "CUSTOMER";
     const stateCode = body.stateCode || company.stateCode;
 
-    const created = await prisma.$transaction(async (tx) => {
+    const created = await runTx(async (tx) => {
       const { party, ledger } = await createPartyWithLedger(tx, {
         companyId: company.id,
         name,
@@ -102,7 +102,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Party id is required." }, { status: 400 });
     }
 
-    await prisma.$transaction(async (tx) => {
+    await runTx(async (tx) => {
       const party = await tx.party.findFirst({
         where: { id, companyId: company.id },
         include: { ledger: true },

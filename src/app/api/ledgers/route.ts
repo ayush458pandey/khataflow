@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { DrCr } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import { computeLedgerBalances, logAudit } from "@/lib/accounting";
 import { handleApiError } from "@/lib/api-response";
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Ledger name and account group are required." }, { status: 400 });
     }
 
-    const ledger = await prisma.$transaction(async (tx) => {
+    const ledger = await runTx(async (tx) => {
       const group = await tx.accountGroup.findFirst({
         where: { id: body.groupId, companyId: company.id },
       });

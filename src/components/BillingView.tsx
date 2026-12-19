@@ -511,8 +511,8 @@ export function BillingView({
                       <th className="text-left py-2.5 px-3">Catalog Item</th>
                       <th className="text-left py-2.5 px-3">Description</th>
                       <th className="text-left py-2.5 px-2 w-20">HSN</th>
-                      <th className="text-right py-2.5 px-2 w-16">Qty</th>
-                      <th className="text-right py-2.5 px-2 w-24">Rate (₹)</th>
+                      <th className="text-right py-2.5 px-2 w-20">Qty</th>
+                      <th className="text-right py-2.5 px-2 w-28">Rate (₹)</th>
                       <th className="text-right py-2.5 px-2 w-16">Disc %</th>
                       <th className="text-right py-2.5 px-2 w-16">GST %</th>
                       <th className="text-right py-2.5 px-3 w-24">Amount</th>

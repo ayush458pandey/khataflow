@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { InvoiceKind, PaymentMode } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import {
   createBalancedVoucher,
@@ -75,24 +75,50 @@ export async function POST(req: Request) {
     const invoiceDate = body.date ? new Date(body.date) : new Date();
     const dueDate = body.dueDate ? new Date(body.dueDate) : null;
 
-    const created = await prisma.$transaction(async (tx) => {
-      const party = await tx.party.findFirst({
+    // Read-only lookups outside the interactive transaction to minimize Neon lock/round-trip time
+    const [party, sys] = await Promise.all([
+      prisma.party.findFirst({
         where: { id: body.partyId, companyId: company.id },
         include: { ledger: true },
-      });
-      if (!party || !party.ledger) {
-        throw new Error("Party or linked accounting ledger not found.");
-      }
+      }),
+      getSystemLedgerMap(prisma, company.id),
+    ]);
 
-      const isInterState = party.stateCode !== company.stateCode;
-      const computedLines = body.lines!
-        .filter((l) => l.itemName?.trim() && Number(l.quantity) > 0)
-        .map((l) => calculateInvoiceLine(l, isInterState));
+    if (!party || !party.ledger) {
+      return NextResponse.json(
+        { error: "Party or linked accounting ledger not found." },
+        { status: 404 }
+      );
+    }
 
-      if (computedLines.length === 0) {
-        throw new Error("At least one valid line item with quantity > 0 is required.");
-      }
+    const partyLedgerId = party.ledger.id;
+    const isInterState = party.stateCode !== company.stateCode;
+    const computedLines = body.lines!
+      .filter((l) => l.itemName?.trim() && Number(l.quantity) > 0)
+      .map((l) => calculateInvoiceLine(l, isInterState));
 
+    if (computedLines.length === 0) {
+      return NextResponse.json(
+        { error: "At least one valid line item with quantity > 0 is required." },
+        { status: 400 }
+      );
+    }
+
+    const lineItemIds = Array.from(
+      new Set(computedLines.map((l) => l.itemId).filter((id): id is string => Boolean(id)))
+    );
+    const catalogItems =
+      lineItemIds.length > 0
+        ? await prisma.item.findMany({
+            where: { id: { in: lineItemIds }, companyId: company.id },
+            select: { id: true, itemType: true },
+          })
+        : [];
+    const goodsItemSet = new Set(
+      catalogItems.filter((i) => i.itemType === "GOODS").map((i) => i.id)
+    );
+
+    const created = await runTx(async (tx) => {
       let subtotalPaise = 0;
       let discountPaise = 0;
       let cgstPaise = 0;
@@ -129,13 +155,11 @@ export async function POST(req: Request) {
         kind === "SALE" ? seqCompany.nextInvoiceNo - 1 : seqCompany.nextPurchaseNo - 1;
       const prefix = kind === "SALE" ? seqCompany.invoicePrefix : seqCompany.purchasePrefix;
       const invoiceNo = `${prefix}-${String(seqNum).padStart(4, "0")}`;
-
-      const sys = await getSystemLedgerMap(tx, company.id);
       const voucherLines: VoucherLineInput[] = [];
 
       if (kind === "SALE") {
         voucherLines.push({
-          ledgerId: party.ledger.id,
+          ledgerId: partyLedgerId,
           debit: fromPaise(roundedPaise),
           credit: 0,
           description: `Invoice ${invoiceNo}`,
@@ -222,7 +246,7 @@ export async function POST(req: Request) {
           });
         }
         voucherLines.push({
-          ledgerId: party.ledger.id,
+          ledgerId: partyLedgerId,
           debit: 0,
           credit: fromPaise(roundedPaise),
           description: `Bill ${invoiceNo}`,
@@ -241,21 +265,16 @@ export async function POST(req: Request) {
 
       // Adjust inventory for GOODS items
       for (const line of computedLines) {
-        if (!line.itemId) continue;
-        const item = await tx.item.findFirst({
-          where: { id: line.itemId, companyId: company.id },
+        if (!line.itemId || !goodsItemSet.has(line.itemId)) continue;
+        await tx.item.update({
+          where: { id: line.itemId },
+          data: {
+            stockQty:
+              kind === "SALE"
+                ? { decrement: line.quantity }
+                : { increment: line.quantity },
+          },
         });
-        if (item && item.itemType === "GOODS") {
-          await tx.item.update({
-            where: { id: item.id },
-            data: {
-              stockQty:
-                kind === "SALE"
-                  ? { decrement: line.quantity }
-                  : { increment: line.quantity },
-            },
-          });
-        }
       }
 
       const initPayPaise = Math.min(
@@ -312,10 +331,10 @@ export async function POST(req: Request) {
             kind === "SALE"
               ? [
                   { ledgerId: cashOrBankId, debit: payAmount, credit: 0 },
-                  { ledgerId: party.ledger.id, debit: 0, credit: payAmount },
+                  { ledgerId: partyLedgerId, debit: 0, credit: payAmount },
                 ]
               : [
-                  { ledgerId: party.ledger.id, debit: payAmount, credit: 0 },
+                  { ledgerId: partyLedgerId, debit: payAmount, credit: 0 },
                   { ledgerId: cashOrBankId, debit: 0, credit: payAmount },
                 ],
         });
