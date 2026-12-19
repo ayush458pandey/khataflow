@@ -51,6 +51,7 @@ export function TeamSettingsView({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [resetConfirm, setResetConfirm] = useState("");
 
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
@@ -151,6 +152,29 @@ export function TeamSettingsView({
       setCurrPass("");
       setNewPass("");
       setMsg("Your login email/password has been updated.");
+      await onRefresh();
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetBooks(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    setErr(null);
+    try {
+      const res = await fetch("/api/companies/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmText: resetConfirm.trim(), removeDemoStaff: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to clear data");
+      setResetConfirm("");
+      setMsg("All pre-uploaded invoices, vouchers, parties, items, and demo staff have been deleted.");
       await onRefresh();
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : "Failed");
@@ -559,6 +583,36 @@ export function TeamSettingsView({
           </div>
         </form>
       </div>
+
+      {/* Danger Zone: Clear All Pre-Uploaded / Demo Data */}
+      {isOwner && (
+        <div className="bg-rose-50/70 rounded-xl border border-rose-200 p-5 space-y-3">
+          <div className="font-bold text-sm text-rose-900">
+            Clear All Pre-Uploaded Data & Start Fresh
+          </div>
+          <p className="text-xs text-rose-700">
+            Permanently deletes all invoices, purchase bills, payments, vouchers, parties, inventory
+            items, and demo staff accounts for <strong>{company.name}</strong>, resetting invoice
+            numbering to <code>0001</code> while keeping your Owner login and Chart of Accounts.
+          </p>
+          <form onSubmit={handleResetBooks} className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={resetConfirm}
+              onChange={(e) => setResetConfirm(e.target.value)}
+              placeholder='Type "RESET" to confirm'
+              className="px-3 py-2 text-xs border border-rose-300 rounded-lg bg-white w-48"
+            />
+            <button
+              type="submit"
+              disabled={busy || resetConfirm.trim() !== "RESET"}
+              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-semibold"
+            >
+              Delete All Invoices & Sample Data
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Audit Log */}
       {canAudit && (
