@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   FileText,
   IndianRupee,
+  Package,
   Pencil,
   Plus,
   Printer,
@@ -94,6 +96,49 @@ export function BillingView({
   const [payMode, setPayMode] = useState<"BANK" | "CASH" | "UPI" | "CARD" | "CHEQUE">("BANK");
   const [payRef, setPayRef] = useState("");
 
+  // Inline Quick-Add Inventory Item + Stock table inside Purchase/Sales modal
+  const [showQuickItem, setShowQuickItem] = useState(false);
+  const [quickItemBusy, setQuickItemBusy] = useState(false);
+  const [quickItemError, setQuickItemError] = useState<string | null>(null);
+  const [qiName, setQiName] = useState("");
+  const [qiType, setQiType] = useState<"GOODS" | "SERVICE">("GOODS");
+  const [qiHsn, setQiHsn] = useState("");
+  const [qiUnit, setQiUnit] = useState("PCS");
+  const [qiPurchasePrice, setQiPurchasePrice] = useState("");
+  const [qiSalePrice, setQiSalePrice] = useState("");
+  const [qiGstRate, setQiGstRate] = useState("18");
+  const [qiLowStockAt, setQiLowStockAt] = useState("5");
+  const [stockSearch, setStockSearch] = useState("");
+
+  const billQtyByItemId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of lines) {
+      if (!l.itemId || !(Number(l.quantity) > 0)) continue;
+      map.set(l.itemId, (map.get(l.itemId) ?? 0) + Number(l.quantity));
+    }
+    return map;
+  }, [lines]);
+
+  const prevEditQtyByItemId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!editingInvoice) return map;
+    for (const l of editingInvoice.lines) {
+      if (!l.itemId) continue;
+      map.set(l.itemId, (map.get(l.itemId) ?? 0) + Number(l.quantity));
+    }
+    return map;
+  }, [editingInvoice]);
+
+  const filteredStockItems = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (it) =>
+        it.name.toLowerCase().includes(q) ||
+        (it.hsnCode || "").toLowerCase().includes(q)
+    );
+  }, [items, stockSearch]);
+
   const activeParty = parties.find((p) => p.id === (partyId || eligibleParties[0]?.id));
   const isInterState = activeParty ? activeParty.stateCode !== company.stateCode : false;
 
@@ -142,6 +187,9 @@ export function BillingView({
     setInitPayAmount("");
     setInitPayRef("");
     setError(null);
+    setShowQuickItem(false);
+    setQuickItemError(null);
+    setStockSearch("");
     const firstItem = items[0];
     setLines([
       firstItem
@@ -180,6 +228,9 @@ export function BillingView({
     setInitPayAmount("");
     setInitPayRef("");
     setError(null);
+    setShowQuickItem(false);
+    setQuickItemError(null);
+    setStockSearch("");
     setLines(
       inv.lines.map((l) => ({
         itemId: l.itemId || "",
@@ -193,6 +244,64 @@ export function BillingView({
       }))
     );
     setShowCreate(true);
+  }
+
+  function addCatalogItemToLines(it: Item) {
+    const nextLine: DraftLine = {
+      itemId: it.id,
+      itemName: it.name,
+      hsnCode: it.hsnCode || "",
+      quantity: 1,
+      unit: it.unit,
+      rate: Number(kind === "SALE" ? it.salePrice : it.purchasePrice),
+      discountPct: 0,
+      gstRate: Number(it.gstRate),
+    };
+    setLines((prev) => {
+      if (prev.length === 1 && !prev[0].itemName.trim() && !prev[0].itemId) {
+        return [nextLine];
+      }
+      return [...prev, nextLine];
+    });
+  }
+
+  async function handleQuickCreateItem() {
+    if (!qiName.trim()) {
+      setQuickItemError("Item name is required.");
+      return;
+    }
+    setQuickItemBusy(true);
+    setQuickItemError(null);
+    try {
+      const res = await fetch("/api/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: qiName.trim(),
+          itemType: qiType,
+          hsnCode: qiHsn.trim(),
+          unit: qiUnit.trim() || "PCS",
+          purchasePrice: Number(qiPurchasePrice) || 0,
+          salePrice: Number(qiSalePrice) || 0,
+          gstRate: Number(qiGstRate) || 0,
+          stockQty: 0,
+          lowStockAt: Number(qiLowStockAt) || 5,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add item");
+      addCatalogItemToLines(data.item as Item);
+      setQiName("");
+      setQiHsn("");
+      setQiPurchasePrice("");
+      setQiSalePrice("");
+      setShowQuickItem(false);
+      await onRefresh();
+    } catch (err) {
+      setQuickItemError(err instanceof Error ? err.message : "Could not add item");
+    } finally {
+      setQuickItemBusy(false);
+    }
   }
 
   function pickCatalogItem(idx: number, itemId: string) {
@@ -730,7 +839,7 @@ export function BillingView({
                     })}
                   </tbody>
                 </table>
-                <div className="p-2.5 bg-slate-50 border-t border-slate-200">
+                <div className="p-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() =>
@@ -752,7 +861,127 @@ export function BillingView({
                   >
                     + Add Line Item
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickItemError(null);
+                      setShowQuickItem((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {showQuickItem ? "Close New Item Form" : "New Inventory Item"}
+                  </button>
                 </div>
+
+                {showQuickItem && (
+                  <div className="p-4 bg-indigo-50/60 border-t border-indigo-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs font-bold text-indigo-950">
+                        Quick Add Item to Inventory (Starts at 0 stock; this{" "}
+                        {kind === "PURCHASE" ? "purchase bill adds" : "invoice deducts"} quantity)
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <input
+                        type="text"
+                        placeholder="Item Name *"
+                        value={qiName}
+                        onChange={(e) => setQiName(e.target.value)}
+                        className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                      <select
+                        value={qiType}
+                        onChange={(e) => setQiType(e.target.value as "GOODS" | "SERVICE")}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="GOODS">Goods (Tracked Stock)</option>
+                        <option value="SERVICE">Service</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="HSN / SAC"
+                        value={qiHsn}
+                        onChange={(e) => setQiHsn(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Unit (PCS, DZ, KG)"
+                        value={qiUnit}
+                        onChange={(e) => setQiUnit(e.target.value.toUpperCase())}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Purchase Price (₹)"
+                        value={qiPurchasePrice}
+                        onChange={(e) => setQiPurchasePrice(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Sale Price (₹)"
+                        value={qiSalePrice}
+                        onChange={(e) => setQiSalePrice(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                      <select
+                        value={qiGstRate}
+                        onChange={(e) => setQiGstRate(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        {[0, 5, 12, 18, 28].map((r) => (
+                          <option key={r} value={r}>
+                            GST {r}%
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {qiType === "GOODS" && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] text-slate-600 flex items-center gap-2">
+                          Low Stock Alert At:
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={qiLowStockAt}
+                            onChange={(e) => setQiLowStockAt(e.target.value)}
+                            className="w-20 px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={quickItemBusy}
+                          onClick={() => void handleQuickCreateItem()}
+                          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold"
+                        >
+                          {quickItemBusy ? "Saving..." : "Save Item & Add to Bill"}
+                        </button>
+                      </div>
+                    )}
+                    {qiType === "SERVICE" && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={quickItemBusy}
+                          onClick={() => void handleQuickCreateItem()}
+                          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold"
+                        >
+                          {quickItemBusy ? "Saving..." : "Save Service & Add to Bill"}
+                        </button>
+                      </div>
+                    )}
+                    {quickItemError && (
+                      <div className="text-xs text-rose-600">{quickItemError}</div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Totals + Optional Immediate Payment */}
@@ -872,6 +1101,109 @@ export function BillingView({
                 >
                   {busy ? "Posting..." : editingInvoice ? "Update & Re-Post Voucher" : "Save & Post Double-Entry Voucher"}
                 </button>
+              </div>
+
+              {/* Live Inventory & Stock List Below Entry */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <Package className="w-4 h-4 text-emerald-600" />
+                    Current Inventory & Stock ({items.length})
+                  </div>
+                  <input
+                    type="text"
+                    value={stockSearch}
+                    onChange={(e) => setStockSearch(e.target.value)}
+                    placeholder="Filter stock items..."
+                    className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white w-48"
+                  />
+                </div>
+                <div className="max-h-52 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-white border-b border-slate-200 text-slate-500 sticky top-0">
+                      <tr>
+                        <th className="text-left py-2 px-3">Item</th>
+                        <th className="text-left py-2 px-2">HSN</th>
+                        <th className="text-right py-2 px-2">
+                          {kind === "PURCHASE" ? "Pur. Rate" : "Sale Rate"}
+                        </th>
+                        <th className="text-right py-2 px-2">Current Stock</th>
+                        <th className="text-right py-2 px-2">After Entry</th>
+                        <th className="text-right py-2 px-3">Quick Add</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredStockItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-5 text-center text-slate-400">
+                            No inventory items yet. Click <strong>+ New Inventory Item</strong> above to create one now.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredStockItems.map((it) => {
+                          const curStock = Number(it.stockQty);
+                          const isLow = it.itemType === "GOODS" && curStock <= Number(it.lowStockAt);
+                          const deltaNew = billQtyByItemId.get(it.id) ?? 0;
+                          const deltaOld = prevEditQtyByItemId.get(it.id) ?? 0;
+                          const netDelta =
+                            kind === "PURCHASE" ? deltaNew - deltaOld : -(deltaNew - deltaOld);
+                          const afterStock = curStock + netDelta;
+                          return (
+                            <tr key={it.id} className="hover:bg-slate-50">
+                              <td className="py-2 px-3 font-medium text-slate-900">{it.name}</td>
+                              <td className="py-2 px-2 font-mono text-slate-500">
+                                {it.hsnCode || "—"}
+                              </td>
+                              <td className="py-2 px-2 text-right tabular-nums">
+                                {formatINR(kind === "PURCHASE" ? it.purchasePrice : it.salePrice)}
+                              </td>
+                              <td className="py-2 px-2 text-right tabular-nums">
+                                {it.itemType === "SERVICE" ? (
+                                  <span className="text-slate-400">Service</span>
+                                ) : (
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-medium ${
+                                      isLow ? "text-rose-600" : "text-slate-700"
+                                    }`}
+                                  >
+                                    {isLow && <AlertTriangle className="w-3 h-3" />}
+                                    {curStock} {it.unit}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-2 text-right tabular-nums font-semibold">
+                                {it.itemType === "SERVICE" ? (
+                                  "—"
+                                ) : netDelta !== 0 ? (
+                                  <span
+                                    className={
+                                      netDelta > 0 ? "text-emerald-700" : "text-amber-700"
+                                    }
+                                  >
+                                    {afterStock} {it.unit} ({netDelta > 0 ? `+${netDelta}` : netDelta})
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">
+                                    {curStock} {it.unit}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => addCatalogItemToLines(it)}
+                                  className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold"
+                                >
+                                  + Add
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </form>
           </div>
