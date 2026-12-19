@@ -67,6 +67,7 @@ export function BillingView({
     [parties, kind]
   );
 
+  const [invoiceNoInput, setInvoiceNoInput] = useState("");
   const [partyId, setPartyId] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
@@ -132,6 +133,7 @@ export function BillingView({
 
   function openNewModal() {
     setEditingInvoice(null);
+    setInvoiceNoInput("");
     setPartyId(eligibleParties[0]?.id ?? "");
     setDate(new Date().toISOString().slice(0, 10));
     setDueDate("");
@@ -169,6 +171,7 @@ export function BillingView({
 
   function openEditModal(inv: Invoice) {
     setEditingInvoice(inv);
+    setInvoiceNoInput(inv.invoiceNo);
     setPartyId(inv.partyId);
     setDate(new Date(inv.date).toISOString().slice(0, 10));
     setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "");
@@ -229,6 +232,7 @@ export function BillingView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind,
+          invoiceNo: invoiceNoInput.trim() || undefined,
           partyId: chosenPartyId,
           date,
           dueDate: dueDate || undefined,
@@ -521,7 +525,22 @@ export function BillingView({
             </div>
 
             <form onSubmit={handleSaveInvoice} className="p-6 space-y-5">
-              <div className="grid sm:grid-cols-3 gap-4">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {kind === "SALE" ? "Invoice Number" : "Bill Number"}
+                  </label>
+                  <input
+                    type="text"
+                    required={Boolean(editingInvoice)}
+                    value={invoiceNoInput}
+                    onChange={(e) => setInvoiceNoInput(e.target.value)}
+                    placeholder={
+                      kind === "SALE" ? "Auto (e.g. INV-0001)" : "Auto (e.g. PUR-0001)"
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     {kind === "SALE" ? "Customer" : "Supplier"}

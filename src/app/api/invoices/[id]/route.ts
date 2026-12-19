@@ -171,6 +171,7 @@ export async function PATCH(
     const { user, company } = await requireCompanyContext("BILLING");
     const { id } = await context.params;
     const body = (await req.json()) as {
+      invoiceNo?: string;
       partyId?: string;
       date?: string;
       dueDate?: string;
@@ -263,13 +264,14 @@ export async function PATCH(
 
     const invoiceDate = body.date ? new Date(body.date) : existing.date;
     const dueDate = body.dueDate ? new Date(body.dueDate) : null;
+    const nextInvoiceNo = body.invoiceNo?.trim() || existing.invoiceNo;
     const newStatus =
       paidPaise >= roundedPaise ? "PAID" : paidPaise > 0 ? "PARTIAL" : "UNPAID";
 
     const voucherLines = validateBalancedVoucherLines(
       buildInvoiceVoucherLines({
         kind: existing.kind,
-        invoiceNo: existing.invoiceNo,
+        invoiceNo: nextInvoiceNo,
         partyLedgerId: party.ledger.id,
         sys,
         subtotalPaise,
@@ -312,7 +314,7 @@ export async function PATCH(
 
       // 3. Update linked accounting voucher (or create if missing)
       let voucherId = existing.voucherId;
-      const narration = `${existing.kind === "SALE" ? "Tax Invoice" : "Purchase Bill"} ${existing.invoiceNo} - ${party.name}`;
+      const narration = `${existing.kind === "SALE" ? "Tax Invoice" : "Purchase Bill"} ${nextInvoiceNo} - ${party.name}`;
       if (voucherId) {
         await tx.voucherLine.deleteMany({ where: { voucherId } });
         await tx.voucher.update({
@@ -320,6 +322,7 @@ export async function PATCH(
           data: {
             date: invoiceDate,
             narration,
+            referenceNo: nextInvoiceNo,
             version: { increment: 1 },
             lines: { create: voucherLines },
           },
@@ -330,7 +333,7 @@ export async function PATCH(
           voucherType: existing.kind === "SALE" ? "SALES" : "PURCHASE",
           date: invoiceDate,
           narration,
-          referenceNo: existing.invoiceNo,
+          referenceNo: nextInvoiceNo,
           createdById: user.id,
           lines: voucherLines,
         });
@@ -342,6 +345,7 @@ export async function PATCH(
       const next = await tx.invoice.update({
         where: { id: existing.id },
         data: {
+          invoiceNo: nextInvoiceNo,
           partyId: party.id,
           voucherId,
           date: invoiceDate,
@@ -370,7 +374,7 @@ export async function PATCH(
         action: "UPDATE",
         entityType: "INVOICE",
         entityId: existing.id,
-        summary: `Updated ${existing.invoiceNo} for ${party.name} (₹${fromPaise(roundedPaise).toFixed(2)})`,
+        summary: `Updated ${nextInvoiceNo} for ${party.name} (₹${fromPaise(roundedPaise).toFixed(2)})`,
       });
 
       return next;

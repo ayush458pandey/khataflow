@@ -45,6 +45,7 @@ export async function POST(req: Request) {
     const { user, company } = await requireCompanyContext("BILLING");
     const body = (await req.json()) as {
       kind?: InvoiceKind;
+      invoiceNo?: string;
       partyId?: string;
       date?: string;
       dueDate?: string;
@@ -119,20 +120,25 @@ export async function POST(req: Request) {
       catalogItems.filter((i) => i.itemType === "GOODS").map((i) => i.id)
     );
 
-    const created = await runTx(async (tx) => {
-      // Increment invoice/purchase sequence atomically
-      const seqCompany = await tx.company.update({
-        where: { id: company.id },
-        data:
-          kind === "SALE"
-            ? { nextInvoiceNo: { increment: 1 } }
-            : { nextPurchaseNo: { increment: 1 } },
-      });
+    const customInvoiceNo = body.invoiceNo?.trim();
 
-      const seqNum =
-        kind === "SALE" ? seqCompany.nextInvoiceNo - 1 : seqCompany.nextPurchaseNo - 1;
-      const prefix = kind === "SALE" ? seqCompany.invoicePrefix : seqCompany.purchasePrefix;
-      const invoiceNo = `${prefix}-${String(seqNum).padStart(4, "0")}`;
+    const created = await runTx(async (tx) => {
+      let invoiceNo = customInvoiceNo;
+      if (!invoiceNo) {
+        // Increment invoice/purchase sequence atomically
+        const seqCompany = await tx.company.update({
+          where: { id: company.id },
+          data:
+            kind === "SALE"
+              ? { nextInvoiceNo: { increment: 1 } }
+              : { nextPurchaseNo: { increment: 1 } },
+        });
+
+        const seqNum =
+          kind === "SALE" ? seqCompany.nextInvoiceNo - 1 : seqCompany.nextPurchaseNo - 1;
+        const prefix = kind === "SALE" ? seqCompany.invoicePrefix : seqCompany.purchasePrefix;
+        invoiceNo = `${prefix}-${String(seqNum).padStart(4, "0")}`;
+      }
       const voucherLines = buildInvoiceVoucherLines({
         kind,
         invoiceNo,
