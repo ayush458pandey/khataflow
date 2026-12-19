@@ -57,11 +57,19 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    if (!body.currentPassword || !verifyPassword(body.currentPassword, user.passwordHash)) {
-      return NextResponse.json({ error: "Current password is incorrect." }, { status: 400 });
+    const nextEmail = body.email?.trim().toLowerCase() || user.email;
+    const isSensitiveChange = nextEmail !== user.email || Boolean(body.newPassword);
+
+    if (
+      isSensitiveChange &&
+      (!body.currentPassword || !verifyPassword(body.currentPassword, user.passwordHash))
+    ) {
+      return NextResponse.json(
+        { error: "Current password is required to change email or password." },
+        { status: 400 }
+      );
     }
 
-    const nextEmail = body.email?.trim().toLowerCase() || user.email;
     if (nextEmail !== user.email) {
       const taken = await prisma.user.findUnique({ where: { email: nextEmail } });
       if (taken) {

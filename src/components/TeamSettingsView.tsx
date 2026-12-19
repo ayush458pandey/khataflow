@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, History, KeyRound, Plus, Shield, Trash2, UserPlus } from "lucide-react";
+import { Building2, History, KeyRound, Pencil, Plus, Shield, Trash2, UserPlus } from "lucide-react";
 import { INDIAN_STATES } from "@/lib/states";
 import type { AuditLog, Company, Role, TeamMember } from "@/components/types";
 
@@ -110,6 +110,28 @@ export function TeamSettingsView({
       setErr(data.error || "Failed to remove member");
       return;
     }
+    await onRefresh();
+  }
+
+  async function handleRenameMember(member: TeamMember) {
+    const nextName = prompt(`Enter display name for ${member.user.email}:`, member.user.name);
+    if (!nextName || !nextName.trim() || nextName.trim() === member.user.name) return;
+    setErr(null);
+    setMsg(null);
+    const res = await fetch("/api/team", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ membershipId: member.id, name: nextName.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setErr(data.error || "Failed to rename member");
+      return;
+    }
+    if (member.user.id === currentUser.id) {
+      setMyName(nextName.trim());
+    }
+    setMsg(`Updated name to ${nextName.trim()}.`);
     await onRefresh();
   }
 
@@ -360,6 +382,14 @@ export function TeamSettingsView({
                       </select>
                       <button
                         type="button"
+                        onClick={() => void handleRenameMember(m)}
+                        className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg"
+                        title="Rename member"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleResetPassword(m)}
                         className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg"
                         title="Reset password"
@@ -550,11 +580,12 @@ export function TeamSettingsView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Current Password</label>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Current Password (only for email/password change)
+            </label>
             <input
               type="password"
-              required
-              placeholder="Required to confirm"
+              placeholder="Needed if changing email/password"
               value={currPass}
               onChange={(e) => setCurrPass(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"

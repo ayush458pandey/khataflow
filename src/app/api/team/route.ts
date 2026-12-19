@@ -112,11 +112,16 @@ export async function PATCH(req: Request) {
     const body = (await req.json()) as {
       membershipId?: string;
       role?: Role;
+      name?: string;
+      email?: string;
       newPassword?: string;
     };
-    if (!body.membershipId || (!body.role && !body.newPassword)) {
+    const nextName = body.name?.trim();
+    const nextEmail = body.email?.trim().toLowerCase();
+
+    if (!body.membershipId || (!body.role && !body.newPassword && !nextName && !nextEmail)) {
       return NextResponse.json(
-        { error: "membershipId and either role or newPassword are required." },
+        { error: "membershipId and an update field (name, email, role, or password) are required." },
         { status: 400 }
       );
     }
@@ -148,10 +153,21 @@ export async function PATCH(req: Request) {
         }
       }
 
-      if (body.newPassword) {
+      if (nextEmail && nextEmail !== target.user.email) {
+        const emailOwner = await tx.user.findUnique({ where: { email: nextEmail } });
+        if (emailOwner) {
+          throw new Error("That email is already used by another account.");
+        }
+      }
+
+      if (nextName || nextEmail || body.newPassword) {
         await tx.user.update({
           where: { id: target.userId },
-          data: { passwordHash: hashPassword(body.newPassword) },
+          data: {
+            ...(nextName ? { name: nextName } : {}),
+            ...(nextEmail ? { email: nextEmail } : {}),
+            ...(body.newPassword ? { passwordHash: hashPassword(body.newPassword) } : {}),
+          },
         });
       }
 
@@ -163,6 +179,20 @@ export async function PATCH(req: Request) {
         },
       });
 
+      const summaryParts: string[] = [];
+      if (nextName && nextName !== target.user.name) {
+        summaryParts.push(`renamed ${target.user.name} to ${nextName}`);
+      }
+      if (nextEmail && nextEmail !== target.user.email) {
+        summaryParts.push(`updated email to ${nextEmail}`);
+      }
+      if (body.role && body.role !== target.role) {
+        summaryParts.push(`changed role from ${target.role} to ${body.role}`);
+      }
+      if (body.newPassword) {
+        summaryParts.push(`reset password for ${nextName || target.user.name}`);
+      }
+
       await logAudit(tx, {
         companyId: company.id,
         userId: user.id,
@@ -170,9 +200,7 @@ export async function PATCH(req: Request) {
         action: body.role ? "ROLE_CHANGE" : "UPDATE",
         entityType: "MEMBERSHIP",
         entityId: target.id,
-        summary: body.role
-          ? `Changed ${target.user.name}'s role from ${target.role} to ${body.role}`
-          : `Reset password for ${target.user.name}`,
+        summary: summaryParts.join(", ") || `Updated team member ${target.user.name}`,
       });
 
       return next;
