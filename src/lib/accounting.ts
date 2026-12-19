@@ -53,25 +53,27 @@ const DEFAULT_LEDGERS: Array<{
 ];
 
 export async function seedCompanyChartOfAccounts(tx: TxClient, companyId: string) {
-  const groupByName = new Map<string, string>();
+  await tx.accountGroup.createMany({
+    data: DEFAULT_GROUPS.map((g) => ({
+      companyId,
+      name: g.name,
+      nature: g.nature,
+      isSystem: true,
+    })),
+    skipDuplicates: true,
+  });
 
-  for (const g of DEFAULT_GROUPS) {
-    const group = await tx.accountGroup.create({
-      data: {
-        companyId,
-        name: g.name,
-        nature: g.nature,
-        isSystem: true,
-      },
-    });
-    groupByName.set(g.name, group.id);
-  }
+  const groups = await tx.accountGroup.findMany({
+    where: { companyId },
+    select: { id: true, name: true },
+  });
+  const groupByName = new Map(groups.map((g) => [g.name, g.id]));
 
-  for (const l of DEFAULT_LEDGERS) {
+  const ledgerRows = DEFAULT_LEDGERS.flatMap((l) => {
     const groupId = groupByName.get(l.groupName);
-    if (!groupId) continue;
-    await tx.ledger.create({
-      data: {
+    if (!groupId) return [];
+    return [
+      {
         companyId,
         groupId,
         name: l.name,
@@ -80,6 +82,13 @@ export async function seedCompanyChartOfAccounts(tx: TxClient, companyId: string
         openingType: l.openingType,
         isSystem: true,
       },
+    ];
+  });
+
+  if (ledgerRows.length > 0) {
+    await tx.ledger.createMany({
+      data: ledgerRows,
+      skipDuplicates: true,
     });
   }
 }

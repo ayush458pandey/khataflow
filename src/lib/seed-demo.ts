@@ -434,7 +434,7 @@ export async function ensureDemoData() {
       entityId: inv1.id,
       summary: "Issued Sales Invoice INV-0001 (₹1,47,500) and recorded ₹1,00,000 UPI receipt",
     });
-  });
+  }, { maxWait: 15000, timeout: 30000 });
 
   return { seeded: true };
 }

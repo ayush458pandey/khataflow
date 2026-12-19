@@ -55,6 +55,7 @@ type NavTab =
 export function KhataApp() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [tab, setTab] = useState<NavTab>("DASHBOARD");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [statementLedgerId, setStatementLedgerId] = useState<string | null>(null);
@@ -101,12 +102,21 @@ export function KhataApp() {
   }, []);
 
   const refreshAll = useCallback(async () => {
-    const res = await fetch("/api/auth/me", { cache: "no-store" });
-    const data = (await res.json()) as AuthSession;
-    setSession(data);
-    setLoadingAuth(false);
-    if (data.authenticated && data.activeCompany) {
-      await loadWorkspaceData(data.activeRole);
+    setAuthError(null);
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      const data = (await res.json().catch(() => null)) as (AuthSession & { error?: string }) | null;
+      if (!res.ok || !data) {
+        throw new Error(data?.error || `Server error (${res.status})`);
+      }
+      setSession(data);
+      if (data.authenticated && data.activeCompany) {
+        await loadWorkspaceData(data.activeRole);
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Could not connect to server");
+    } finally {
+      setLoadingAuth(false);
     }
   }, [loadWorkspaceData]);
 
@@ -132,6 +142,33 @@ export function KhataApp() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-200 text-sm">
         Loading KhataFlow workspace...
+      </div>
+    );
+  }
+
+  if (authError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl p-6 shadow-xl space-y-4">
+          <h2 className="text-lg font-bold text-rose-700">Database / Server Connection Error</h2>
+          <p className="text-xs text-slate-600 break-words bg-slate-50 p-3 rounded-lg border border-slate-200 font-mono">
+            {authError}
+          </p>
+          <p className="text-xs text-slate-500">
+            Make sure <code>DATABASE_URL</code> and <code>AUTH_SECRET</code> are set in Vercel
+            Environment Variables and you redeployed after saving them.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadingAuth(true);
+              void refreshAll();
+            }}
+            className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+          >
+            Retry Connection
+          </button>
+        </div>
       </div>
     );
   }
