@@ -1,0 +1,513 @@
+"use client";
+
+import { useState } from "react";
+import { AlertTriangle, BookOpen, Package, Plus, Users, X } from "lucide-react";
+import { formatINR } from "@/lib/money";
+import { INDIAN_STATES } from "@/lib/states";
+import type { Item, Party, Role } from "@/components/types";
+
+export function PartiesItemsView({
+  mode,
+  role,
+  parties,
+  items,
+  onRefresh,
+  onOpenLedger,
+}: {
+  mode: "PARTIES" | "ITEMS";
+  role: Role;
+  parties: Party[];
+  items: Item[];
+  onRefresh: () => Promise<void>;
+  onOpenLedger: (ledgerId: string) => void;
+}) {
+  const canEdit = role !== "VIEWER";
+  const [showModal, setShowModal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Party form
+  const [pName, setPName] = useState("");
+  const [pType, setPType] = useState<"CUSTOMER" | "SUPPLIER" | "BOTH">("CUSTOMER");
+  const [pPhone, setPPhone] = useState("");
+  const [pGstin, setPGstin] = useState("");
+  const [pStateCode, setPStateCode] = useState("27");
+  const [pAddress, setPAddress] = useState("");
+
+  // Item form
+  const [iName, setIName] = useState("");
+  const [iType, setIType] = useState<"GOODS" | "SERVICE">("GOODS");
+  const [iHsn, setIHsn] = useState("");
+  const [iUnit, setIUnit] = useState("PCS");
+  const [iSalePrice, setISalePrice] = useState("0");
+  const [iPurPrice, setIPurPrice] = useState("0");
+  const [iGst, setIGst] = useState("18");
+  const [iStock, setIStock] = useState("0");
+  const [iLowAt, setILowAt] = useState("5");
+
+  async function handleCreateParty(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/parties", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: pName,
+          type: pType,
+          phone: pPhone,
+          gstin: pGstin,
+          stateCode: pStateCode,
+          address: pAddress,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add party");
+      setShowModal(false);
+      setPName("");
+      setPPhone("");
+      setPGstin("");
+      setPAddress("");
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add party");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateItem(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: iName,
+          itemType: iType,
+          hsnCode: iHsn,
+          unit: iUnit,
+          salePrice: Number(iSalePrice),
+          purchasePrice: Number(iPurPrice),
+          gstRate: Number(iGst),
+          stockQty: Number(iStock),
+          lowStockAt: Number(iLowAt),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add item");
+      setShowModal(false);
+      setIName("");
+      setIHsn("");
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add item");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (mode === "PARTIES") {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <Users className="w-5 h-5 text-emerald-600" />
+              Parties (Customers & Suppliers Khata)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Every party automatically maintains an accounting Ledger under Sundry Debtors or Creditors.
+            </p>
+          </div>
+          {canEdit && (
+            <button
+              onClick={() => {
+                setError(null);
+                setShowModal(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+            >
+              <Plus className="w-4 h-4" />
+              Add Party
+            </button>
+          )}
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="text-left py-3 px-4">Party Name</th>
+                <th className="text-left py-3 px-4">Type</th>
+                <th className="text-left py-3 px-4">State</th>
+                <th className="text-left py-3 px-4">GSTIN</th>
+                <th className="text-left py-3 px-4">Phone</th>
+                <th className="text-right py-3 px-4">Closing Balance</th>
+                <th className="text-right py-3 px-4">Statement</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {parties.map((p) => (
+                <tr key={p.id} className="hover:bg-slate-50">
+                  <td className="py-3 px-4 font-semibold text-slate-900">{p.name}</td>
+                  <td className="py-3 px-4">
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                      {p.type}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-600">
+                    {p.state} ({p.stateCode})
+                  </td>
+                  <td className="py-3 px-4 font-mono text-xs text-slate-600">{p.gstin || "—"}</td>
+                  <td className="py-3 px-4 text-xs text-slate-600">{p.phone || "—"}</td>
+                  <td className="py-3 px-4 text-right font-semibold tabular-nums">
+                    {formatINR(p.balance)}{" "}
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                        p.balanceType === "DR"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-rose-50 text-rose-700"
+                      }`}
+                    >
+                      {p.balanceType === "DR" ? "To Collect (Dr)" : "To Pay (Cr)"}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4 text-right">
+                    {p.ledger && (
+                      <button
+                        onClick={() => onOpenLedger(p.ledger!.id)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        Khata
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {showModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold">Add Customer / Supplier</h3>
+                <button onClick={() => setShowModal(false)}>
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <form onSubmit={handleCreateParty} className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Party Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={pName}
+                      onChange={(e) => setPName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Party Type</label>
+                    <select
+                      value={pType}
+                      onChange={(e) => setPType(e.target.value as "CUSTOMER" | "SUPPLIER" | "BOTH")}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      <option value="CUSTOMER">Customer</option>
+                      <option value="SUPPLIER">Supplier</option>
+                      <option value="BOTH">Both</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">State (GST Place of Supply)</label>
+                    <select
+                      value={pStateCode}
+                      onChange={(e) => setPStateCode(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      {INDIAN_STATES.map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {s.code} — {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">GSTIN (Optional)</label>
+                    <input
+                      type="text"
+                      value={pGstin}
+                      onChange={(e) => setPGstin(e.target.value.toUpperCase())}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Phone</label>
+                    <input
+                      type="text"
+                      value={pPhone}
+                      onChange={(e) => setPPhone(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Address</label>
+                    <input
+                      type="text"
+                      value={pAddress}
+                      onChange={(e) => setPAddress(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+                {error && <div className="text-xs text-rose-600">{error}</div>}
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowModal(false)}
+                    className="px-4 py-2 text-sm border rounded-lg"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2 text-sm bg-emerald-600 text-white rounded-lg font-semibold"
+                  >
+                    {busy ? "Saving..." : "Save Party & Ledger"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <Package className="w-5 h-5 text-emerald-600" />
+            Inventory & Services Catalog
+          </h2>
+          <p className="text-xs text-slate-500">
+            Stock automatically increases on Purchase Bills and decreases on Sales Invoices.
+          </p>
+        </div>
+        {canEdit && (
+          <button
+            onClick={() => {
+              setError(null);
+              setShowModal(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+          >
+            <Plus className="w-4 h-4" />
+            Add Item / Service
+          </button>
+        )}
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+            <tr>
+              <th className="text-left py-3 px-4">Item Name</th>
+              <th className="text-left py-3 px-4">Type</th>
+              <th className="text-left py-3 px-4">HSN/SAC</th>
+              <th className="text-right py-3 px-4">Sale Price</th>
+              <th className="text-right py-3 px-4">Purchase Price</th>
+              <th className="text-right py-3 px-4">GST %</th>
+              <th className="text-right py-3 px-4">Current Stock</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {items.map((it) => {
+              const isLow = it.itemType === "GOODS" && Number(it.stockQty) <= Number(it.lowStockAt);
+              return (
+                <tr key={it.id} className="hover:bg-slate-50">
+                  <td className="py-3 px-4 font-semibold text-slate-900">{it.name}</td>
+                  <td className="py-3 px-4">
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                      {it.itemType}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4 font-mono text-xs text-slate-600">{it.hsnCode || "—"}</td>
+                  <td className="py-3 px-4 text-right tabular-nums">{formatINR(it.salePrice)}</td>
+                  <td className="py-3 px-4 text-right tabular-nums text-slate-600">
+                    {formatINR(it.purchasePrice)}
+                  </td>
+                  <td className="py-3 px-4 text-right tabular-nums">{it.gstRate}%</td>
+                  <td className="py-3 px-4 text-right tabular-nums">
+                    {it.itemType === "SERVICE" ? (
+                      <span className="text-xs text-slate-400">Service</span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1 font-semibold ${
+                          isLow ? "text-rose-600" : "text-slate-900"
+                        }`}
+                      >
+                        {isLow && <AlertTriangle className="w-3.5 h-3.5" />}
+                        {it.stockQty} {it.unit}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {showModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Add Inventory Item / Service</h3>
+              <button onClick={() => setShowModal(false)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateItem} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Item Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={iName}
+                    onChange={(e) => setIName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Type</label>
+                  <select
+                    value={iType}
+                    onChange={(e) => setIType(e.target.value as "GOODS" | "SERVICE")}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    <option value="GOODS">Goods (Tracked Stock)</option>
+                    <option value="SERVICE">Service</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">HSN / SAC</label>
+                  <input
+                    type="text"
+                    value={iHsn}
+                    onChange={(e) => setIHsn(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Unit</label>
+                  <input
+                    type="text"
+                    value={iUnit}
+                    onChange={(e) => setIUnit(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">GST Rate %</label>
+                  <select
+                    value={iGst}
+                    onChange={(e) => setIGst(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    {[0, 5, 12, 18, 28].map((r) => (
+                      <option key={r} value={r}>
+                        {r}%
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Sale Price (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={iSalePrice}
+                    onChange={(e) => setISalePrice(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Purchase Price (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={iPurPrice}
+                    onChange={(e) => setIPurPrice(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              {iType === "GOODS" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Opening Stock Qty</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={iStock}
+                      onChange={(e) => setIStock(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Low Stock Alert At</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={iLowAt}
+                      onChange={(e) => setILowAt(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+              {error && <div className="text-xs text-rose-600">{error}</div>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 text-sm border rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 text-sm bg-emerald-600 text-white rounded-lg font-semibold"
+                >
+                  {busy ? "Saving..." : "Save Item"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

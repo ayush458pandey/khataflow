@@ -1,0 +1,345 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  ACCOUNTANT
+  BILLING_STAFF
+  VIEWER
+}
+
+enum AccountNature {
+  ASSET
+  LIABILITY
+  INCOME
+  EXPENSE
+  EQUITY
+}
+
+enum DrCr {
+  DR
+  CR
+}
+
+enum VoucherType {
+  SALES
+  PURCHASE
+  RECEIPT
+  PAYMENT
+  JOURNAL
+  CONTRA
+  EXPENSE
+}
+
+enum VoucherStatus {
+  POSTED
+  VOID
+}
+
+enum PartyType {
+  CUSTOMER
+  SUPPLIER
+  BOTH
+}
+
+enum ItemType {
+  GOODS
+  SERVICE
+}
+
+enum InvoiceKind {
+  SALE
+  PURCHASE
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum PaymentMode {
+  CASH
+  BANK
+  UPI
+  CARD
+  CHEQUE
+}
+
+model User {
+  id           String       @id @default(cuid())
+  name         String
+  email        String       @unique
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  memberships  Membership[]
+  vouchers     Voucher[]    @relation("VoucherCreator")
+  invoices     Invoice[]    @relation("InvoiceCreator")
+  payments     PaymentAllocation[]
+  auditLogs    AuditLog[]
+}
+
+model Company {
+  id             String   @id @default(cuid())
+  name           String
+  legalName      String?
+  gstin          String?
+  pan            String?
+  state          String   @default("Maharashtra")
+  stateCode      String   @default("27")
+  address        String?
+  phone          String?
+  email          String?
+  currency       String   @default("INR")
+  invoicePrefix  String   @default("INV")
+  nextInvoiceNo  Int      @default(1)
+  purchasePrefix String   @default("PUR")
+  nextPurchaseNo Int      @default(1)
+  voucherPrefix  String   @default("VCH")
+  nextVoucherNo  Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  memberships    Membership[]
+  accountGroups  AccountGroup[]
+  ledgers        Ledger[]
+  vouchers       Voucher[]
+  parties        Party[]
+  items          Item[]
+  invoices       Invoice[]
+  payments       PaymentAllocation[]
+  auditLogs      AuditLog[]
+}
+
+model Membership {
+  id        String   @id @default(cuid())
+  userId    String
+  companyId String
+  role      Role     @default(BILLING_STAFF)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  companyId    String
+  userId       String
+  userName     String
+  action       String
+  entityType   String
+  entityId     String
+  summary      String
+  metadataJson String?
+  createdAt    DateTime @default(now())
+
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+}
+
+model AccountGroup {
+  id        String        @id @default(cuid())
+  companyId String
+  name      String
+  nature    AccountNature
+  isSystem  Boolean       @default(false)
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  ledgers   Ledger[]
+
+  @@unique([companyId, name])
+}
+
+model Ledger {
+  id             String        @id @default(cuid())
+  companyId      String
+  groupId        String
+  name           String
+  code           String?
+  openingBalance Decimal       @default(0)
+  openingType    DrCr          @default(DR)
+  isSystem       Boolean       @default(false)
+  partyId        String?       @unique
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  group          AccountGroup  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  party          Party?        @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  lines          VoucherLine[]
+
+  @@unique([companyId, name])
+  @@index([companyId, code])
+}
+
+model Voucher {
+  id          String        @id @default(cuid())
+  companyId   String
+  voucherNo   String
+  voucherType VoucherType
+  date        DateTime      @default(now())
+  narration   String?
+  referenceNo String?
+  status      VoucherStatus @default(POSTED)
+  version     Int           @default(1)
+  createdById String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  company     Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy   User          @relation("VoucherCreator", fields: [createdById], references: [id])
+  lines       VoucherLine[]
+  invoice     Invoice?
+  payments    PaymentAllocation[]
+
+  @@unique([companyId, voucherNo])
+  @@index([companyId, date])
+}
+
+model VoucherLine {
+  id          String   @id @default(cuid())
+  voucherId   String
+  ledgerId    String
+  debit       Decimal  @default(0)
+  credit      Decimal  @default(0)
+  description String?
+
+  voucher     Voucher  @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  ledger      Ledger   @relation(fields: [ledgerId], references: [id], onDelete: Restrict)
+
+  @@index([ledgerId])
+}
+
+model Party {
+  id          String    @id @default(cuid())
+  companyId   String
+  name        String
+  type        PartyType @default(CUSTOMER)
+  phone       String?
+  email       String?
+  gstin       String?
+  state       String    @default("Maharashtra")
+  stateCode   String    @default("27")
+  address     String?
+  creditLimit Decimal   @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  ledger      Ledger?
+  invoices    Invoice[]
+
+  @@unique([companyId, name])
+}
+
+model Item {
+  id            String        @id @default(cuid())
+  companyId     String
+  name          String
+  sku           String?
+  hsnCode       String?
+  itemType      ItemType      @default(GOODS)
+  unit          String        @default("PCS")
+  salePrice     Decimal       @default(0)
+  purchasePrice Decimal       @default(0)
+  gstRate       Decimal       @default(18)
+  stockQty      Decimal       @default(0)
+  lowStockAt    Decimal       @default(5)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoiceLines  InvoiceLine[]
+
+  @@unique([companyId, name])
+}
+
+model Invoice {
+  id                     String        @id @default(cuid())
+  companyId              String
+  invoiceNo              String
+  kind                   InvoiceKind
+  partyId                String
+  voucherId              String?       @unique
+  date                   DateTime      @default(now())
+  dueDate                DateTime?
+  placeOfSupplyStateCode String        @default("27")
+  isInterState           Boolean       @default(false)
+  subtotal               Decimal       @default(0)
+  discountTotal          Decimal       @default(0)
+  cgstTotal              Decimal       @default(0)
+  sgstTotal              Decimal       @default(0)
+  igstTotal              Decimal       @default(0)
+  roundOff               Decimal       @default(0)
+  grandTotal             Decimal       @default(0)
+  paidAmount             Decimal       @default(0)
+  status                 InvoiceStatus @default(UNPAID)
+  notes                  String?
+  version                Int           @default(1)
+  createdById            String
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  company                Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  party                  Party         @relation(fields: [partyId], references: [id], onDelete: Restrict)
+  voucher                Voucher?      @relation(fields: [voucherId], references: [id], onDelete: SetNull)
+  createdBy              User          @relation("InvoiceCreator", fields: [createdById], references: [id])
+  lines                  InvoiceLine[]
+  payments               PaymentAllocation[]
+
+  @@unique([companyId, invoiceNo])
+  @@index([companyId, kind, date])
+}
+
+model InvoiceLine {
+  id            String   @id @default(cuid())
+  invoiceId     String
+  itemId        String?
+  itemName      String
+  hsnCode       String?
+  quantity      Decimal
+  unit          String   @default("PCS")
+  rate          Decimal
+  discountPct   Decimal  @default(0)
+  taxableAmount Decimal
+  gstRate       Decimal  @default(0)
+  cgstAmount    Decimal  @default(0)
+  sgstAmount    Decimal  @default(0)
+  igstAmount    Decimal  @default(0)
+  lineTotal     Decimal
+
+  invoice       Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  item          Item?    @relation(fields: [itemId], references: [id], onDelete: SetNull)
+}
+
+model PaymentAllocation {
+  id          String      @id @default(cuid())
+  companyId   String
+  invoiceId   String
+  voucherId   String
+  amount      Decimal
+  date        DateTime    @default(now())
+  mode        PaymentMode @default(BANK)
+  reference   String?
+  createdById String
+  createdAt   DateTime    @default(now())
+
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice     Invoice     @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  voucher     Voucher     @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  createdBy   User        @relation(fields: [createdById], references: [id])
+}
