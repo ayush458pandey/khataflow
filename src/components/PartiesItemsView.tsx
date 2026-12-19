@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, BookOpen, Package, Plus, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Package, Pencil, Plus, Trash2, Users, X } from "lucide-react";
 import { formatINR } from "@/lib/money";
 import { INDIAN_STATES } from "@/lib/states";
 import type { Item, Party, Role } from "@/components/types";
@@ -24,6 +24,8 @@ export function PartiesItemsView({
   const canEdit = role !== "VIEWER";
   const canDelete = role === "OWNER" || role === "ACCOUNTANT";
   const [showModal, setShowModal] = useState(false);
+  const [editingPartyId, setEditingPartyId] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -47,15 +49,70 @@ export function PartiesItemsView({
   const [iStock, setIStock] = useState("0");
   const [iLowAt, setILowAt] = useState("5");
 
-  async function handleCreateParty(e: React.FormEvent) {
+  function openAddParty() {
+    setEditingPartyId(null);
+    setPName("");
+    setPType("CUSTOMER");
+    setPPhone("");
+    setPGstin("");
+    setPStateCode("27");
+    setPAddress("");
+    setError(null);
+    setShowModal(true);
+  }
+
+  function openEditParty(p: Party) {
+    setEditingPartyId(p.id);
+    setPName(p.name);
+    setPType(p.type);
+    setPPhone(p.phone || "");
+    setPGstin(p.gstin || "");
+    setPStateCode(p.stateCode || "27");
+    setPAddress(p.address || "");
+    setError(null);
+    setShowModal(true);
+  }
+
+  function openAddItem() {
+    setEditingItemId(null);
+    setIName("");
+    setIType("GOODS");
+    setIHsn("");
+    setIUnit("PCS");
+    setISalePrice("0");
+    setIPurPrice("0");
+    setIGst("18");
+    setIStock("0");
+    setILowAt("5");
+    setError(null);
+    setShowModal(true);
+  }
+
+  function openEditItem(it: Item) {
+    setEditingItemId(it.id);
+    setIName(it.name);
+    setIType(it.itemType);
+    setIHsn(it.hsnCode || "");
+    setIUnit(it.unit);
+    setISalePrice(String(it.salePrice));
+    setIPurPrice(String(it.purchasePrice));
+    setIGst(String(it.gstRate));
+    setIStock(String(it.stockQty));
+    setILowAt(String(it.lowStockAt));
+    setError(null);
+    setShowModal(true);
+  }
+
+  async function handleSaveParty(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/parties", {
-        method: "POST",
+        method: editingPartyId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(editingPartyId ? { id: editingPartyId } : {}),
           name: pName,
           type: pType,
           phone: pPhone,
@@ -65,29 +122,27 @@ export function PartiesItemsView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to add party");
+      if (!res.ok) throw new Error(data.error || "Failed to save party");
       setShowModal(false);
-      setPName("");
-      setPPhone("");
-      setPGstin("");
-      setPAddress("");
+      setEditingPartyId(null);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add party");
+      setError(err instanceof Error ? err.message : "Failed to save party");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleCreateItem(e: React.FormEvent) {
+  async function handleSaveItem(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/items", {
-        method: "POST",
+        method: editingItemId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(editingItemId ? { id: editingItemId } : {}),
           name: iName,
           itemType: iType,
           hsnCode: iHsn,
@@ -100,13 +155,12 @@ export function PartiesItemsView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to add item");
+      if (!res.ok) throw new Error(data.error || "Failed to save item");
       setShowModal(false);
-      setIName("");
-      setIHsn("");
+      setEditingItemId(null);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add item");
+      setError(err instanceof Error ? err.message : "Failed to save item");
     } finally {
       setBusy(false);
     }
@@ -171,10 +225,7 @@ export function PartiesItemsView({
           </div>
           {canEdit && (
             <button
-              onClick={() => {
-                setError(null);
-                setShowModal(true);
-              }}
+              onClick={openAddParty}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
             >
               <Plus className="w-4 h-4" />
@@ -233,6 +284,16 @@ export function PartiesItemsView({
                           Khata
                         </button>
                       )}
+                      {canEdit && (
+                        <button
+                          disabled={busy}
+                          onClick={() => openEditParty(p)}
+                          title="Edit party"
+                          className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
                       {canDelete && (
                         <button
                           disabled={busy}
@@ -255,12 +316,14 @@ export function PartiesItemsView({
           <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold">Add Customer / Supplier</h3>
+                <h3 className="text-lg font-bold">
+                  {editingPartyId ? "Edit Customer / Supplier" : "Add Customer / Supplier"}
+                </h3>
                 <button onClick={() => setShowModal(false)}>
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <form onSubmit={handleCreateParty} className="space-y-3">
+              <form onSubmit={handleSaveParty} className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium mb-1">Party Name</label>
@@ -377,10 +440,7 @@ export function PartiesItemsView({
         </div>
         {canEdit && (
           <button
-            onClick={() => {
-              setError(null);
-              setShowModal(true);
-            }}
+            onClick={openAddItem}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
           >
             <Plus className="w-4 h-4" />
@@ -400,7 +460,7 @@ export function PartiesItemsView({
               <th className="text-right py-3 px-4">Purchase Price</th>
               <th className="text-right py-3 px-4">GST %</th>
               <th className="text-right py-3 px-4">Current Stock</th>
-              {canDelete && <th className="text-right py-3 px-4">Actions</th>}
+              {(canEdit || canDelete) && <th className="text-right py-3 px-4">Actions</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -434,16 +494,30 @@ export function PartiesItemsView({
                       </span>
                     )}
                   </td>
-                  {canDelete && (
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        disabled={busy}
-                        onClick={() => void handleDeleteItem(it)}
-                        title="Delete item"
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                  {(canEdit || canDelete) && (
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        {canEdit && (
+                          <button
+                            disabled={busy}
+                            onClick={() => openEditItem(it)}
+                            title="Edit item"
+                            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            disabled={busy}
+                            onClick={() => void handleDeleteItem(it)}
+                            title="Delete item"
+                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -457,12 +531,14 @@ export function PartiesItemsView({
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Add Inventory Item / Service</h3>
+              <h3 className="text-lg font-bold">
+                {editingItemId ? "Edit Inventory Item / Service" : "Add Inventory Item / Service"}
+              </h3>
               <button onClick={() => setShowModal(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateItem} className="space-y-3">
+            <form onSubmit={handleSaveItem} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">Item Name</label>

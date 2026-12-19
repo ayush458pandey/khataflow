@@ -80,6 +80,10 @@ export async function PATCH(req: Request) {
     const { user, company } = await requireCompanyContext("BILLING");
     const body = (await req.json()) as {
       id?: string;
+      name?: string;
+      hsnCode?: string | null;
+      itemType?: ItemType;
+      unit?: string;
       salePrice?: number;
       purchasePrice?: number;
       gstRate?: number;
@@ -102,6 +106,11 @@ export async function PATCH(req: Request) {
       const updated = await tx.item.update({
         where: { id: existing.id },
         data: {
+          name: body.name?.trim() || existing.name,
+          hsnCode:
+            body.hsnCode !== undefined ? body.hsnCode?.trim() || null : existing.hsnCode,
+          itemType: body.itemType ?? existing.itemType,
+          unit: body.unit?.trim().toUpperCase() || existing.unit,
           salePrice: body.salePrice !== undefined ? Number(body.salePrice) : existing.salePrice,
           purchasePrice:
             body.purchasePrice !== undefined ? Number(body.purchasePrice) : existing.purchasePrice,
@@ -118,7 +127,7 @@ export async function PATCH(req: Request) {
         action: "UPDATE",
         entityType: "ITEM",
         entityId: updated.id,
-        summary: `Updated pricing/stock for ${updated.name}`,
+        summary: `Updated item ${updated.name}`,
       });
 
       return updated;

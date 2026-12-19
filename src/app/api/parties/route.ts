@@ -93,6 +93,77 @@ export async function POST(req: Request) {
   }
 }
 
+export async function PATCH(req: Request) {
+  try {
+    const { user, company } = await requireCompanyContext("BILLING");
+    const body = (await req.json()) as {
+      id?: string;
+      name?: string;
+      type?: PartyType;
+      phone?: string | null;
+      gstin?: string | null;
+      stateCode?: string;
+      address?: string | null;
+    };
+
+    if (!body.id) {
+      return NextResponse.json({ error: "Party id is required." }, { status: 400 });
+    }
+
+    const updated = await runTx(async (tx) => {
+      const existing = await tx.party.findFirst({
+        where: { id: body.id, companyId: company.id },
+        include: { ledger: true },
+      });
+      if (!existing) {
+        throw new Error("Party not found.");
+      }
+
+      const nextName = body.name?.trim() || existing.name;
+      const nextStateCode = body.stateCode || existing.stateCode;
+
+      const party = await tx.party.update({
+        where: { id: existing.id },
+        data: {
+          name: nextName,
+          type: body.type ?? existing.type,
+          phone: body.phone !== undefined ? body.phone?.trim() || null : existing.phone,
+          gstin:
+            body.gstin !== undefined
+              ? body.gstin?.trim().toUpperCase() || null
+              : existing.gstin,
+          stateCode: nextStateCode,
+          state: getStateName(nextStateCode),
+          address: body.address !== undefined ? body.address?.trim() || null : existing.address,
+        },
+      });
+
+      if (existing.ledger && nextName !== existing.name) {
+        await tx.ledger.update({
+          where: { id: existing.ledger.id },
+          data: { name: nextName },
+        });
+      }
+
+      await logAudit(tx, {
+        companyId: company.id,
+        userId: user.id,
+        userName: user.name,
+        action: "UPDATE",
+        entityType: "PARTY",
+        entityId: party.id,
+        summary: `Updated party details for ${party.name}`,
+      });
+
+      return party;
+    });
+
+    return NextResponse.json({ party: updated });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
 export async function DELETE(req: Request) {
   try {
     const { user, company } = await requireCompanyContext("VOID");
