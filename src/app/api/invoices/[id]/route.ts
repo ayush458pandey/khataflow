@@ -168,7 +168,7 @@ export async function DELETE(
     const { user, company } = await requireCompanyContext("VOID");
     const { id } = await context.params;
 
-    await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id, companyId: company.id },
         include: { lines: true, payments: true },
@@ -176,16 +176,39 @@ export async function DELETE(
       if (!invoice) {
         throw new Error("Invoice not found.");
       }
+
+      // If already VOID, permanently delete the voided invoice and its voided voucher
       if (invoice.status === "VOID") {
-        throw new Error("Invoice is already voided.");
+        await tx.paymentAllocation.deleteMany({ where: { invoiceId: invoice.id } });
+        await tx.invoice.delete({ where: { id: invoice.id } });
+        if (invoice.voucherId) {
+          await tx.voucher.delete({ where: { id: invoice.voucherId } }).catch(() => {});
+        }
+        await logAudit(tx, {
+          companyId: company.id,
+          userId: user.id,
+          userName: user.name,
+          action: "DELETE",
+          entityType: "INVOICE",
+          entityId: invoice.id,
+          summary: `Permanently deleted voided invoice ${invoice.invoiceNo}`,
+        });
+        return "deleted";
       }
+
+      // Reverse any payment allocations & their vouchers first
       if (invoice.payments.length > 0) {
-        throw new Error("Cannot void an invoice that already has recorded payments.");
+        const payVoucherIds = invoice.payments.map((p) => p.voucherId);
+        await tx.paymentAllocation.deleteMany({ where: { invoiceId: invoice.id } });
+        await tx.voucher.updateMany({
+          where: { id: { in: payVoucherIds }, companyId: company.id },
+          data: { status: "VOID", version: { increment: 1 } },
+        });
       }
 
       await tx.invoice.update({
         where: { id: invoice.id },
-        data: { status: "VOID", version: { increment: 1 } },
+        data: { status: "VOID", paidAmount: 0, version: { increment: 1 } },
       });
 
       if (invoice.voucherId) {
@@ -221,11 +244,12 @@ export async function DELETE(
         action: "VOID",
         entityType: "INVOICE",
         entityId: invoice.id,
-        summary: `Voided ${invoice.invoiceNo} and reversed its accounting & stock entries`,
+        summary: `Voided ${invoice.invoiceNo} and reversed its accounting, payments & stock entries`,
       });
+      return "voided";
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, outcome });
   } catch (err) {
     return handleApiError(err);
   }

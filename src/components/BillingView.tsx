@@ -256,7 +256,13 @@ export function BillingView({
   }
 
   async function handleVoid(inv: Invoice) {
-    if (!confirm(`Void ${inv.invoiceNo}? This reverses its ledger and stock entries.`)) return;
+    const msg =
+      inv.status === "VOID"
+        ? `Permanently delete voided ${inv.invoiceNo}?`
+        : inv.payments.length > 0
+          ? `Void ${inv.invoiceNo}? This will also reverse its recorded payments, ledger entries, and stock.`
+          : `Void ${inv.invoiceNo}? This reverses its ledger and stock entries.`;
+    if (!confirm(msg)) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/invoices/${inv.id}`, { method: "DELETE" });
@@ -406,11 +412,16 @@ export function BillingView({
                             Pay
                           </button>
                         )}
-                        {canVoid && inv.status !== "VOID" && inv.payments.length === 0 && (
+                        {canVoid && (
                           <button
+                            disabled={busy}
                             onClick={() => handleVoid(inv)}
-                            title="Void Invoice"
-                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                            title={
+                              inv.status === "VOID"
+                                ? "Delete Voided Invoice Permanently"
+                                : "Void & Reverse Invoice"
+                            }
+                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
