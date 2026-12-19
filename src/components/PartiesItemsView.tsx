@@ -217,10 +217,10 @@ export function PartiesItemsView({
           <div>
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <Users className="w-5 h-5 text-emerald-600" />
-              Parties (Customers & Suppliers Khata)
+              Parties (Debtors / Customers & Creditors / Suppliers)
             </h2>
             <p className="text-xs text-slate-500">
-              Every party automatically maintains an accounting Ledger under Sundry Debtors or Creditors.
+              Debtors / Customers map to Sundry Debtors and Creditors / Suppliers map to Sundry Creditors.
             </p>
           </div>
           {canEdit && (
@@ -253,7 +253,11 @@ export function PartiesItemsView({
                   <td className="py-3 px-4 font-semibold text-slate-900">{p.name}</td>
                   <td className="py-3 px-4">
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                      {p.type}
+                      {p.type === "CUSTOMER"
+                        ? "Debtor / Customer"
+                        : p.type === "SUPPLIER"
+                          ? "Creditor / Supplier"
+                          : "Debtor & Creditor"}
                     </span>
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-600">
@@ -317,7 +321,7 @@ export function PartiesItemsView({
             <div className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold">
-                  {editingPartyId ? "Edit Customer / Supplier" : "Add Customer / Supplier"}
+                  {editingPartyId ? "Edit Debtor / Creditor" : "Add Debtor / Creditor"}
                 </h3>
                 <button onClick={() => setShowModal(false)}>
                   <X className="w-5 h-5" />
@@ -342,9 +346,9 @@ export function PartiesItemsView({
                       onChange={(e) => setPType(e.target.value as "CUSTOMER" | "SUPPLIER" | "BOTH")}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                     >
-                      <option value="CUSTOMER">Customer</option>
-                      <option value="SUPPLIER">Supplier</option>
-                      <option value="BOTH">Both</option>
+                      <option value="CUSTOMER">Debtor / Customer</option>
+                      <option value="SUPPLIER">Creditor / Supplier</option>
+                      <option value="BOTH">Both (Debtor & Creditor)</option>
                     </select>
                   </div>
                 </div>

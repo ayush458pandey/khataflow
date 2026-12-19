@@ -39,6 +39,7 @@ export function AccountingView({
   statementLedgerId,
   onClearStatement,
   onSelectStatement,
+  onOpenQuickBilling,
   onRefresh,
 }: {
   mode: "VOUCHERS" | "LEDGERS";
@@ -49,10 +50,12 @@ export function AccountingView({
   statementLedgerId: string | null;
   onClearStatement: () => void;
   onSelectStatement: (ledgerId: string) => void;
+  onOpenQuickBilling?: (kind: "SALE" | "PURCHASE") => void;
   onRefresh: () => Promise<void>;
 }) {
   const canAccount = role === "OWNER" || role === "ACCOUNTANT";
   const canVoid = role === "OWNER" || role === "ACCOUNTANT";
+  const canBill = role !== "VIEWER";
 
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [showVoucherModal, setShowVoucherModal] = useState(false);
@@ -66,7 +69,9 @@ export function AccountingView({
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Manual Voucher form
-  const [vType, setVType] = useState<"JOURNAL" | "CONTRA" | "EXPENSE" | "RECEIPT" | "PAYMENT">("JOURNAL");
+  const [vType, setVType] = useState<
+    "JOURNAL" | "CONTRA" | "EXPENSE" | "RECEIPT" | "PAYMENT" | "SALES" | "PURCHASE"
+  >("JOURNAL");
   const [vDate, setVDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [vNarration, setVNarration] = useState("");
   const [vLines, setVLines] = useState<Array<{ ledgerId: string; debit: string; credit: string }>>([
@@ -131,9 +136,18 @@ export function AccountingView({
   function openEditVoucher(v: Voucher) {
     setEditingVoucherId(v.id);
     setVType(
-      (["JOURNAL", "CONTRA", "EXPENSE", "RECEIPT", "PAYMENT"].includes(v.voucherType)
+      (["JOURNAL", "CONTRA", "EXPENSE", "RECEIPT", "PAYMENT", "SALES", "PURCHASE"].includes(
+        v.voucherType
+      )
         ? v.voucherType
-        : "JOURNAL") as "JOURNAL" | "CONTRA" | "EXPENSE" | "RECEIPT" | "PAYMENT"
+        : "JOURNAL") as
+        | "JOURNAL"
+        | "CONTRA"
+        | "EXPENSE"
+        | "RECEIPT"
+        | "PAYMENT"
+        | "SALES"
+        | "PURCHASE"
     );
     setVDate(new Date(v.date).toISOString().slice(0, 10));
     setVNarration(v.narration || "");
@@ -291,15 +305,35 @@ export function AccountingView({
                 Every invoice, payment, expense, and journal entry is recorded as a balanced Dr/Cr voucher.
               </p>
             </div>
-            {canAccount && (
-              <button
-                onClick={openNewVoucher}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
-              >
-                <Plus className="w-4 h-4" />
-                Post Journal / Expense / Contra
-              </button>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {canBill && onOpenQuickBilling && (
+                <>
+                  <button
+                    onClick={() => onOpenQuickBilling("SALE")}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Sales Voucher
+                  </button>
+                  <button
+                    onClick={() => onOpenQuickBilling("PURCHASE")}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Purchase Voucher
+                  </button>
+                </>
+              )}
+              {canAccount && (
+                <button
+                  onClick={openNewVoucher}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  Post Double-Entry Voucher
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-1.5 bg-white p-3 rounded-xl border border-slate-200">
@@ -345,19 +379,17 @@ export function AccountingView({
                   </div>
                   <div className="flex items-center gap-2 text-xs text-slate-500">
                     <span>Posted by {v.createdBy.name}</span>
-                    {canAccount &&
-                      v.status !== "VOID" &&
-                      !["SALES", "PURCHASE"].includes(v.voucherType) && (
-                        <button
-                          disabled={busy}
-                          onClick={() => openEditVoucher(v)}
-                          title="Edit voucher"
-                          className="p-1 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    {canVoid && !["SALES", "PURCHASE"].includes(v.voucherType) && (
+                    {canAccount && v.status !== "VOID" && !v.invoice && (
+                      <button
+                        disabled={busy}
+                        onClick={() => openEditVoucher(v)}
+                        title="Edit voucher"
+                        className="p-1 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {canVoid && !v.invoice && (
                       <button
                         disabled={busy}
                         onClick={() => void handleDeleteVoucher(v)}
@@ -507,7 +539,14 @@ export function AccountingView({
                     value={vType}
                     onChange={(e) =>
                       setVType(
-                        e.target.value as "JOURNAL" | "CONTRA" | "EXPENSE" | "RECEIPT" | "PAYMENT"
+                        e.target.value as
+                          | "JOURNAL"
+                          | "CONTRA"
+                          | "EXPENSE"
+                          | "RECEIPT"
+                          | "PAYMENT"
+                          | "SALES"
+                          | "PURCHASE"
                       )
                     }
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
@@ -517,6 +556,8 @@ export function AccountingView({
                     <option value="EXPENSE">Expense Voucher</option>
                     <option value="PAYMENT">Payment (F5)</option>
                     <option value="RECEIPT">Receipt (F6)</option>
+                    <option value="SALES">Sales Voucher (F8)</option>
+                    <option value="PURCHASE">Purchase Voucher (F9)</option>
                   </select>
                 </div>
                 <div>

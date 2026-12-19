@@ -15,7 +15,7 @@ import {
   BookOpenCheck,
 } from "lucide-react";
 import { calculateInvoiceLine, formatINR, fromPaise, toPaise } from "@/lib/money";
-import { getStateName } from "@/lib/states";
+import { getStateName, INDIAN_STATES } from "@/lib/states";
 import type { Company, Invoice, Item, Party, Role } from "@/components/types";
 
 interface DraftLine {
@@ -31,27 +31,32 @@ interface DraftLine {
 
 export function BillingView({
   kind,
+  defaultOpen = false,
   company,
   role,
   invoices,
   parties,
   items,
+  onOpenOtherKind,
   onRefresh,
 }: {
   kind: "SALE" | "PURCHASE";
+  defaultOpen?: boolean;
   company: Company;
   role: Role;
   invoices: Invoice[];
   parties: Party[];
   items: Item[];
+  onOpenOtherKind?: () => void;
   onRefresh: () => Promise<void>;
 }) {
   const canBill = role !== "VIEWER";
   const canVoid = role === "OWNER" || role === "ACCOUNTANT";
+  const partyRoleLabel = kind === "SALE" ? "Debtor / Customer" : "Creditor / Supplier";
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(() => Boolean(defaultOpen && canBill));
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [payTarget, setPayTarget] = useState<Invoice | null>(null);
@@ -109,6 +114,16 @@ export function BillingView({
   const [qiGstRate, setQiGstRate] = useState("18");
   const [qiLowStockAt, setQiLowStockAt] = useState("5");
   const [stockSearch, setStockSearch] = useState("");
+
+  // Inline Quick-Add Debtor/Customer or Creditor/Supplier
+  const [showQuickParty, setShowQuickParty] = useState(false);
+  const [quickPartyBusy, setQuickPartyBusy] = useState(false);
+  const [quickPartyError, setQuickPartyError] = useState<string | null>(null);
+  const [qpName, setQpName] = useState("");
+  const [qpPhone, setQpPhone] = useState("");
+  const [qpGstin, setQpGstin] = useState("");
+  const [qpStateCode, setQpStateCode] = useState(company.stateCode || "27");
+  const [qpAddress, setQpAddress] = useState("");
 
   const billQtyByItemId = useMemo(() => {
     const map = new Map<string, number>();
@@ -189,6 +204,8 @@ export function BillingView({
     setError(null);
     setShowQuickItem(false);
     setQuickItemError(null);
+    setShowQuickParty(false);
+    setQuickPartyError(null);
     setStockSearch("");
     const firstItem = items[0];
     setLines([
@@ -230,6 +247,8 @@ export function BillingView({
     setError(null);
     setShowQuickItem(false);
     setQuickItemError(null);
+    setShowQuickParty(false);
+    setQuickPartyError(null);
     setStockSearch("");
     setLines(
       inv.lines.map((l) => ({
@@ -244,6 +263,42 @@ export function BillingView({
       }))
     );
     setShowCreate(true);
+  }
+
+  async function handleQuickCreateParty() {
+    if (!qpName.trim()) {
+      setQuickPartyError(`${partyRoleLabel} name is required.`);
+      return;
+    }
+    setQuickPartyBusy(true);
+    setQuickPartyError(null);
+    try {
+      const res = await fetch("/api/parties", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: qpName.trim(),
+          type: kind === "SALE" ? "CUSTOMER" : "SUPPLIER",
+          phone: qpPhone.trim(),
+          gstin: qpGstin.trim(),
+          stateCode: qpStateCode || company.stateCode,
+          address: qpAddress.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to create ${partyRoleLabel}`);
+      setPartyId(data.party.id);
+      setQpName("");
+      setQpPhone("");
+      setQpGstin("");
+      setQpAddress("");
+      setShowQuickParty(false);
+      await onRefresh();
+    } catch (err) {
+      setQuickPartyError(err instanceof Error ? err.message : `Could not create ${partyRoleLabel}`);
+    } finally {
+      setQuickPartyBusy(false);
+    }
   }
 
   function addCatalogItemToLines(it: Item) {
@@ -424,7 +479,8 @@ export function BillingView({
     }
   }
 
-  const title = kind === "SALE" ? "Sales & Tax Invoices" : "Purchase Bills & Expenses";
+  const title =
+    kind === "SALE" ? "Sales Vouchers & Tax Invoices" : "Purchase Vouchers & Bills";
 
   return (
     <div className="space-y-5">
@@ -436,13 +492,24 @@ export function BillingView({
           </p>
         </div>
         {canBill && (
-          <button
-            onClick={openNewModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            {kind === "SALE" ? "New Sales Invoice" : "New Purchase Bill"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={openNewModal}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              {kind === "SALE" ? "New Sales Voucher" : "New Purchase Voucher"}
+            </button>
+            {onOpenOtherKind && (
+              <button
+                onClick={onOpenOtherKind}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold shadow-sm transition"
+              >
+                <Plus className="w-4 h-4" />
+                {kind === "SALE" ? "New Purchase Voucher" : "New Sales Voucher"}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -482,7 +549,7 @@ export function BillingView({
             <tr>
               <th className="text-left py-3 px-3">Date</th>
               <th className="text-left py-3 px-3">Number</th>
-              <th className="text-left py-3 px-3">{kind === "SALE" ? "Customer" : "Supplier"}</th>
+              <th className="text-left py-3 px-3">{partyRoleLabel}</th>
               <th className="hidden xl:table-cell text-left py-3 px-3">GST Type</th>
               <th className="text-right py-3 px-3">Total</th>
               <th className="text-right py-3 px-3">Balance Due</th>
@@ -651,16 +718,30 @@ export function BillingView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    {kind === "SALE" ? "Customer" : "Supplier"}
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-700">
+                      {partyRoleLabel}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickPartyError(null);
+                        setShowQuickParty((v) => !v);
+                      }}
+                      className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800"
+                    >
+                      {showQuickParty ? "Close" : `+ New ${partyRoleLabel}`}
+                    </button>
+                  </div>
                   <select
                     required
                     value={partyId || eligibleParties[0]?.id || ""}
                     onChange={(e) => setPartyId(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   >
-                    {eligibleParties.length === 0 && <option value="">No parties available</option>}
+                    {eligibleParties.length === 0 && (
+                      <option value="">No {partyRoleLabel} available</option>
+                    )}
                     {eligibleParties.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.stateCode})
@@ -691,6 +772,76 @@ export function BillingView({
                 </div>
               </div>
 
+              {showQuickParty && (
+                <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-3">
+                  <div className="text-xs font-bold text-emerald-950">
+                    Quick Add {partyRoleLabel} (Automatically creates its{" "}
+                    {kind === "SALE" ? "Sundry Debtors" : "Sundry Creditors"} ledger)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder={`${partyRoleLabel} Name *`}
+                      value={qpName}
+                      onChange={(e) => setQpName(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                    <select
+                      value={qpStateCode}
+                      onChange={(e) => setQpStateCode(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      {INDIAN_STATES.map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {s.code} — {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="GSTIN (Optional)"
+                      value={qpGstin}
+                      onChange={(e) => setQpGstin(e.target.value.toUpperCase())}
+                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Phone (Optional)"
+                      value={qpPhone}
+                      onChange={(e) => setQpPhone(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Address (Optional)"
+                      value={qpAddress}
+                      onChange={(e) => setQpAddress(e.target.value)}
+                      className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                  {quickPartyError && (
+                    <div className="text-xs text-rose-600">{quickPartyError}</div>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickParty(false)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quickPartyBusy}
+                      onClick={() => void handleQuickCreateParty()}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                    >
+                      {quickPartyBusy ? "Saving..." : `Save & Select ${partyRoleLabel}`}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Line Items */}
               <div className="border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-xs">
@@ -700,6 +851,7 @@ export function BillingView({
                       <th className="text-left py-2.5 px-3">Description</th>
                       <th className="text-left py-2.5 px-2 w-20">HSN</th>
                       <th className="text-right py-2.5 px-2 w-20">Qty</th>
+                      <th className="text-left py-2.5 px-2 w-20">Unit</th>
                       <th className="text-right py-2.5 px-2 w-28">Rate (₹)</th>
                       <th className="text-right py-2.5 px-2 w-16">Disc %</th>
                       <th className="text-right py-2.5 px-2 w-16">GST %</th>
@@ -770,6 +922,21 @@ export function BillingView({
                           </td>
                           <td className="p-2">
                             <input
+                              type="text"
+                              value={line.unit}
+                              onChange={(e) =>
+                                setLines((prev) =>
+                                  prev.map((l, i) =>
+                                    i === idx ? { ...l, unit: e.target.value.toUpperCase() } : l
+                                  )
+                                )
+                              }
+                              placeholder="PCS"
+                              className="w-full px-2 py-1.5 border border-slate-300 rounded-md uppercase"
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
                               type="number"
                               min="0"
                               step="0.01"
@@ -782,6 +949,21 @@ export function BillingView({
                                 )
                               }
                               className="w-full px-2 py-1.5 border border-slate-300 rounded-md text-right"
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              value={line.unit}
+                              onChange={(e) =>
+                                setLines((prev) =>
+                                  prev.map((l, i) =>
+                                    i === idx ? { ...l, unit: e.target.value.toUpperCase() } : l
+                                  )
+                                )
+                              }
+                              placeholder="PCS"
+                              className="w-full px-2 py-1.5 border border-slate-300 rounded-md uppercase"
                             />
                           </td>
                           <td className="p-2">
@@ -1352,7 +1534,7 @@ export function BillingView({
               <div className="grid grid-cols-2 gap-4 text-xs">
                 <div className="bg-slate-50 p-3 rounded-lg">
                   <div className="text-slate-400 font-semibold uppercase mb-1">
-                    {selectedInvoice.kind === "SALE" ? "Billed To" : "Supplier"}
+                    {selectedInvoice.kind === "SALE" ? "Debtor / Customer" : "Creditor / Supplier"}
                   </div>
                   <div className="font-bold text-sm text-slate-900">{selectedInvoice.party.name}</div>
                   {selectedInvoice.party.address && (

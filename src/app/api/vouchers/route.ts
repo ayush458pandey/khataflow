@@ -18,6 +18,7 @@ export async function GET(req: Request) {
       },
       include: {
         createdBy: { select: { id: true, name: true } },
+        invoice: { select: { id: true, invoiceNo: true } },
         lines: {
           include: {
             ledger: { select: { id: true, name: true } },
@@ -51,11 +52,16 @@ export async function POST(req: Request) {
       "EXPENSE",
       "RECEIPT",
       "PAYMENT",
+      "SALES",
+      "PURCHASE",
     ]);
     const voucherType = body.voucherType ?? "JOURNAL";
     if (!allowedTypes.has(voucherType)) {
       return NextResponse.json(
-        { error: "Manual vouchers support JOURNAL, CONTRA, EXPENSE, RECEIPT, or PAYMENT." },
+        {
+          error:
+            "Manual vouchers support JOURNAL, CONTRA, EXPENSE, RECEIPT, PAYMENT, SALES, or PURCHASE.",
+        },
         { status: 400 }
       );
     }

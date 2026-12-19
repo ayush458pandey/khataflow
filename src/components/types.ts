@@ -163,6 +163,7 @@ export interface Voucher {
   narration: string | null;
   referenceNo: string | null;
   status: "POSTED" | "VOID";
+  invoice?: { id: string; invoiceNo: string } | null;
   createdBy: { id: string; name: string };
   lines: Array<{
     id: string;

@@ -11,6 +11,8 @@ const MANUAL_VOUCHER_TYPES = new Set<VoucherType>([
   "EXPENSE",
   "RECEIPT",
   "PAYMENT",
+  "SALES",
+  "PURCHASE",
 ]);
 
 export async function PATCH(
@@ -38,9 +40,9 @@ export async function PATCH(
     if (existing.status === "VOID") {
       return NextResponse.json({ error: "Cannot edit a voided voucher." }, { status: 400 });
     }
-    if (existing.invoice || existing.voucherType === "SALES" || existing.voucherType === "PURCHASE") {
+    if (existing.invoice) {
       return NextResponse.json(
-        { error: "Edit the linked Sales Invoice or Purchase Bill directly instead." },
+        { error: `Edit the linked invoice (${existing.invoice.invoiceNo}) directly instead.` },
         { status: 400 }
       );
     }

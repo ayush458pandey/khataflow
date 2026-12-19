@@ -57,6 +57,7 @@ export function KhataApp() {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [tab, setTab] = useState<NavTab>("DASHBOARD");
+  const [autoOpenKind, setAutoOpenKind] = useState<"SALE" | "PURCHASE" | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [statementLedgerId, setStatementLedgerId] = useState<string | null>(null);
 
@@ -227,15 +228,21 @@ export function KhataApp() {
 
   const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: "DASHBOARD", label: "Dashboard", icon: LayoutDashboard },
-    { id: "SALES", label: "Sales & Invoices", icon: Receipt },
-    { id: "PURCHASES", label: "Purchase Bills", icon: ShoppingBag },
-    { id: "PARTIES", label: "Parties (Khata)", icon: Users },
+    { id: "SALES", label: "Sales Vouchers / Invoices", icon: Receipt },
+    { id: "PURCHASES", label: "Purchase Vouchers / Bills", icon: ShoppingBag },
+    { id: "PARTIES", label: "Debtors & Creditors", icon: Users },
     { id: "ITEMS", label: "Inventory & Items", icon: Package },
     { id: "VOUCHERS", label: "Day Book / Vouchers", icon: Scale },
     { id: "LEDGERS", label: "Ledgers & Accounts", icon: BookOpen },
     { id: "REPORTS", label: "Financial Reports", icon: FileSpreadsheet },
     { id: "TEAM", label: "Team & Settings", icon: Settings },
   ];
+
+  function openQuickBilling(targetKind: "SALE" | "PURCHASE") {
+    setAutoOpenKind(targetKind);
+    setTab(targetKind === "SALE" ? "SALES" : "PURCHASES");
+    setMobileNavOpen(false);
+  }
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50">
@@ -329,6 +336,7 @@ export function KhataApp() {
               <button
                 key={item.id}
                 onClick={() => {
+                  setAutoOpenKind(null);
                   setTab(item.id);
                   setMobileNavOpen(false);
                 }}
@@ -379,19 +387,28 @@ export function KhataApp() {
                 </p>
               </div>
               {role !== "VIEWER" && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
-                    onClick={() => setTab("SALES")}
+                    onClick={() => openQuickBilling("SALE")}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                   >
-                    + New Sales Invoice
+                    + New Sales Voucher
+                  </button>
+                  <button
+                    onClick={() => openQuickBilling("PURCHASE")}
+                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                  >
+                    + New Purchase Voucher
                   </button>
                   {(role === "OWNER" || role === "ACCOUNTANT") && (
                     <button
-                      onClick={() => setTab("VOUCHERS")}
+                      onClick={() => {
+                        setAutoOpenKind(null);
+                        setTab("VOUCHERS");
+                      }}
                       className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                     >
-                      + Post Voucher
+                      + Post Double-Entry Voucher
                     </button>
                   )}
                 </div>
@@ -509,24 +526,30 @@ export function KhataApp() {
 
         {tab === "SALES" && (
           <BillingView
+            key={`SALE-${autoOpenKind === "SALE" ? "open" : "list"}`}
             kind="SALE"
+            defaultOpen={autoOpenKind === "SALE"}
             company={company}
             role={role}
             invoices={invoices}
             parties={parties}
             items={items}
+            onOpenOtherKind={() => openQuickBilling("PURCHASE")}
             onRefresh={refreshAll}
           />
         )}
 
         {tab === "PURCHASES" && (
           <BillingView
+            key={`PURCHASE-${autoOpenKind === "PURCHASE" ? "open" : "list"}`}
             kind="PURCHASE"
+            defaultOpen={autoOpenKind === "PURCHASE"}
             company={company}
             role={role}
             invoices={invoices}
             parties={parties}
             items={items}
+            onOpenOtherKind={() => openQuickBilling("SALE")}
             onRefresh={refreshAll}
           />
         )}
@@ -555,6 +578,7 @@ export function KhataApp() {
             statementLedgerId={statementLedgerId}
             onSelectStatement={(id) => setStatementLedgerId(id)}
             onClearStatement={() => setStatementLedgerId(null)}
+            onOpenQuickBilling={openQuickBilling}
             onRefresh={refreshAll}
           />
         )}
