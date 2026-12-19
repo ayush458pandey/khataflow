@@ -150,6 +150,19 @@ export function KhataApp() {
     };
   }, [loadWorkspaceData]);
 
+  // Keep multi-user tabs fresh when switching back to the browser window
+  useEffect(() => {
+    if (!session?.authenticated || !session.activeCompany) return;
+    let lastSync = Date.now();
+    function onFocus() {
+      if (Date.now() - lastSync < 5000) return;
+      lastSync = Date.now();
+      void loadWorkspaceData(session?.activeRole);
+    }
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [session?.authenticated, session?.activeCompany, session?.activeRole, loadWorkspaceData]);
+
   async function handleSwitchCompany(companyId: string) {
     await fetch("/api/companies/switch", {
       method: "POST",

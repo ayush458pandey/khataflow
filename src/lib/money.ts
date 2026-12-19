@@ -77,7 +77,7 @@ export function calculateInvoiceLine(
   const lineTotalPaise = taxablePaise + cgstPaise + sgstPaise + igstPaise;
 
   return {
-    itemId: input.itemId ?? null,
+    itemId: input.itemId?.trim() || null,
     itemName: input.itemName.trim(),
     hsnCode: input.hsnCode?.trim() || null,
     quantity: round2(qty),

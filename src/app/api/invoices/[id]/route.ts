@@ -258,9 +258,14 @@ export async function PATCH(
             select: { id: true, itemType: true },
           })
         : [];
+    const validItemIdSet = new Set(catalogItems.map((i) => i.id));
     const goodsItemSet = new Set(
       catalogItems.filter((i) => i.itemType === "GOODS").map((i) => i.id)
     );
+    const sanitizedLines = computedLines.map((l) => ({
+      ...l,
+      itemId: l.itemId && validItemIdSet.has(l.itemId) ? l.itemId : null,
+    }));
 
     const invoiceDate = body.date ? new Date(body.date) : existing.date;
     const dueDate = body.dueDate ? new Date(body.dueDate) : null;
@@ -299,7 +304,7 @@ export async function PATCH(
       }
 
       // 2. Apply new GOODS stock movement
-      for (const newLine of computedLines) {
+      for (const newLine of sanitizedLines) {
         if (!newLine.itemId || !goodsItemSet.has(newLine.itemId)) continue;
         await tx.item.update({
           where: { id: newLine.itemId },
@@ -362,7 +367,7 @@ export async function PATCH(
           status: newStatus,
           notes: body.notes?.trim() || null,
           version: { increment: 1 },
-          lines: { create: computedLines },
+          lines: { create: sanitizedLines },
         },
         include: { party: true, lines: true },
       });

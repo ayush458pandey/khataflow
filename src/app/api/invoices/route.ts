@@ -116,9 +116,14 @@ export async function POST(req: Request) {
             select: { id: true, itemType: true },
           })
         : [];
+    const validItemIdSet = new Set(catalogItems.map((i) => i.id));
     const goodsItemSet = new Set(
       catalogItems.filter((i) => i.itemType === "GOODS").map((i) => i.id)
     );
+    const sanitizedLines = computedLines.map((l) => ({
+      ...l,
+      itemId: l.itemId && validItemIdSet.has(l.itemId) ? l.itemId : null,
+    }));
 
     const customInvoiceNo = body.invoiceNo?.trim();
 
@@ -163,7 +168,7 @@ export async function POST(req: Request) {
       });
 
       // Adjust inventory for GOODS items
-      for (const line of computedLines) {
+      for (const line of sanitizedLines) {
         if (!line.itemId || !goodsItemSet.has(line.itemId)) continue;
         await tx.item.update({
           where: { id: line.itemId },
@@ -205,7 +210,7 @@ export async function POST(req: Request) {
           status,
           notes: body.notes?.trim() || null,
           createdById: user.id,
-          lines: { create: computedLines },
+          lines: { create: sanitizedLines },
         },
         include: {
           party: true,
