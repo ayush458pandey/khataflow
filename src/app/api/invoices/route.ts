@@ -3,12 +3,13 @@ import type { InvoiceKind, PaymentMode } from "@prisma/client";
 import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import {
+  buildInvoiceVoucherLines,
+  computeInvoiceTotals,
   createBalancedVoucher,
   getSystemLedgerMap,
   logAudit,
-  type VoucherLineInput,
 } from "@/lib/accounting";
-import { calculateInvoiceLine, fromPaise, toPaise } from "@/lib/money";
+import { fromPaise, toPaise } from "@/lib/money";
 import { handleApiError } from "@/lib/api-response";
 
 export async function GET(req: Request) {
@@ -93,16 +94,16 @@ export async function POST(req: Request) {
 
     const partyLedgerId = party.ledger.id;
     const isInterState = party.stateCode !== company.stateCode;
-    const computedLines = body.lines!
-      .filter((l) => l.itemName?.trim() && Number(l.quantity) > 0)
-      .map((l) => calculateInvoiceLine(l, isInterState));
-
-    if (computedLines.length === 0) {
-      return NextResponse.json(
-        { error: "At least one valid line item with quantity > 0 is required." },
-        { status: 400 }
-      );
-    }
+    const {
+      computedLines,
+      subtotalPaise,
+      discountPaise,
+      cgstPaise,
+      sgstPaise,
+      igstPaise,
+      roundOffPaise,
+      roundedPaise,
+    } = computeInvoiceTotals(body.lines!, isInterState, Boolean(body.applyRoundOff));
 
     const lineItemIds = Array.from(
       new Set(computedLines.map((l) => l.itemId).filter((id): id is string => Boolean(id)))
@@ -119,29 +120,6 @@ export async function POST(req: Request) {
     );
 
     const created = await runTx(async (tx) => {
-      let subtotalPaise = 0;
-      let discountPaise = 0;
-      let cgstPaise = 0;
-      let sgstPaise = 0;
-      let igstPaise = 0;
-      let rawTotalPaise = 0;
-
-      for (const line of computedLines) {
-        const gross = Math.round(line.quantity * toPaise(line.rate));
-        const disc = gross - toPaise(line.taxableAmount);
-        subtotalPaise += toPaise(line.taxableAmount);
-        discountPaise += Math.max(0, disc);
-        cgstPaise += toPaise(line.cgstAmount);
-        sgstPaise += toPaise(line.sgstAmount);
-        igstPaise += toPaise(line.igstAmount);
-        rawTotalPaise += toPaise(line.lineTotal);
-      }
-
-      const roundedPaise = body.applyRoundOff
-        ? Math.round(rawTotalPaise / 100) * 100
-        : rawTotalPaise;
-      const roundOffPaise = roundedPaise - rawTotalPaise;
-
       // Increment invoice/purchase sequence atomically
       const seqCompany = await tx.company.update({
         where: { id: company.id },
@@ -155,103 +133,18 @@ export async function POST(req: Request) {
         kind === "SALE" ? seqCompany.nextInvoiceNo - 1 : seqCompany.nextPurchaseNo - 1;
       const prefix = kind === "SALE" ? seqCompany.invoicePrefix : seqCompany.purchasePrefix;
       const invoiceNo = `${prefix}-${String(seqNum).padStart(4, "0")}`;
-      const voucherLines: VoucherLineInput[] = [];
-
-      if (kind === "SALE") {
-        voucherLines.push({
-          ledgerId: partyLedgerId,
-          debit: fromPaise(roundedPaise),
-          credit: 0,
-          description: `Invoice ${invoiceNo}`,
-        });
-        voucherLines.push({
-          ledgerId: sys.get("SALES")!,
-          debit: 0,
-          credit: fromPaise(subtotalPaise),
-          description: `Sales - ${invoiceNo}`,
-        });
-        if (cgstPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("CGST_OUT")!,
-            debit: 0,
-            credit: fromPaise(cgstPaise),
-          });
-        }
-        if (sgstPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("SGST_OUT")!,
-            debit: 0,
-            credit: fromPaise(sgstPaise),
-          });
-        }
-        if (igstPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("IGST_OUT")!,
-            debit: 0,
-            credit: fromPaise(igstPaise),
-          });
-        }
-        if (roundOffPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("ROUND_OFF")!,
-            debit: 0,
-            credit: fromPaise(roundOffPaise),
-          });
-        } else if (roundOffPaise < 0) {
-          voucherLines.push({
-            ledgerId: sys.get("ROUND_OFF")!,
-            debit: fromPaise(-roundOffPaise),
-            credit: 0,
-          });
-        }
-      } else {
-        voucherLines.push({
-          ledgerId: sys.get("PURCHASE")!,
-          debit: fromPaise(subtotalPaise),
-          credit: 0,
-          description: `Purchase - ${invoiceNo}`,
-        });
-        if (cgstPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("CGST_IN")!,
-            debit: fromPaise(cgstPaise),
-            credit: 0,
-          });
-        }
-        if (sgstPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("SGST_IN")!,
-            debit: fromPaise(sgstPaise),
-            credit: 0,
-          });
-        }
-        if (igstPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("IGST_IN")!,
-            debit: fromPaise(igstPaise),
-            credit: 0,
-          });
-        }
-        if (roundOffPaise > 0) {
-          voucherLines.push({
-            ledgerId: sys.get("ROUND_OFF")!,
-            debit: fromPaise(roundOffPaise),
-            credit: 0,
-          });
-        } else if (roundOffPaise < 0) {
-          voucherLines.push({
-            ledgerId: sys.get("ROUND_OFF")!,
-            debit: 0,
-            credit: fromPaise(-roundOffPaise),
-          });
-        }
-        voucherLines.push({
-          ledgerId: partyLedgerId,
-          debit: 0,
-          credit: fromPaise(roundedPaise),
-          description: `Bill ${invoiceNo}`,
-        });
-      }
+      const voucherLines = buildInvoiceVoucherLines({
+        kind,
+        invoiceNo,
+        partyLedgerId,
+        sys,
+        subtotalPaise,
+        cgstPaise,
+        sgstPaise,
+        igstPaise,
+        roundOffPaise,
+        roundedPaise,
+      });
 
       const voucher = await createBalancedVoucher(tx, {
         companyId: company.id,

@@ -3,9 +3,12 @@ import type { PaymentMode } from "@prisma/client";
 import { prisma, runTx } from "@/lib/prisma";
 import { requireCompanyContext } from "@/lib/auth";
 import {
+  buildInvoiceVoucherLines,
+  computeInvoiceTotals,
   createBalancedVoucher,
   getSystemLedgerMap,
   logAudit,
+  validateBalancedVoucherLines,
 } from "@/lib/accounting";
 import { fromPaise, toPaise } from "@/lib/money";
 import { handleApiError } from "@/lib/api-response";
@@ -155,6 +158,225 @@ export async function POST(
     });
 
     return NextResponse.json(result, { status: 201 });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { user, company } = await requireCompanyContext("BILLING");
+    const { id } = await context.params;
+    const body = (await req.json()) as {
+      partyId?: string;
+      date?: string;
+      dueDate?: string;
+      notes?: string;
+      applyRoundOff?: boolean;
+      lines?: Array<{
+        itemId?: string | null;
+        itemName: string;
+        hsnCode?: string | null;
+        quantity: number;
+        unit?: string;
+        rate: number;
+        discountPct?: number;
+        gstRate: number;
+      }>;
+    };
+
+    if (!body.partyId || !body.lines || body.lines.length === 0) {
+      return NextResponse.json(
+        { error: "Party and at least one line item are required." },
+        { status: 400 }
+      );
+    }
+
+    const [existing, party, sys] = await Promise.all([
+      prisma.invoice.findFirst({
+        where: { id, companyId: company.id },
+        include: { lines: true },
+      }),
+      prisma.party.findFirst({
+        where: { id: body.partyId, companyId: company.id },
+        include: { ledger: true },
+      }),
+      getSystemLedgerMap(prisma, company.id),
+    ]);
+
+    if (!existing) {
+      return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
+    }
+    if (existing.status === "VOID") {
+      return NextResponse.json({ error: "Cannot edit a voided invoice." }, { status: 400 });
+    }
+    if (!party || !party.ledger) {
+      return NextResponse.json(
+        { error: "Party or linked accounting ledger not found." },
+        { status: 404 }
+      );
+    }
+
+    const isInterState = party.stateCode !== company.stateCode;
+    const {
+      computedLines,
+      subtotalPaise,
+      discountPaise,
+      cgstPaise,
+      sgstPaise,
+      igstPaise,
+      roundOffPaise,
+      roundedPaise,
+    } = computeInvoiceTotals(body.lines, isInterState, Boolean(body.applyRoundOff));
+
+    const paidPaise = toPaise(existing.paidAmount);
+    if (roundedPaise < paidPaise) {
+      return NextResponse.json(
+        {
+          error: `New total (₹${fromPaise(roundedPaise).toFixed(2)}) cannot be less than already recorded payments (₹${fromPaise(paidPaise).toFixed(2)}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const allItemIds = Array.from(
+      new Set(
+        [
+          ...existing.lines.map((l) => l.itemId),
+          ...computedLines.map((l) => l.itemId),
+        ].filter((itemId): itemId is string => Boolean(itemId))
+      )
+    );
+    const catalogItems =
+      allItemIds.length > 0
+        ? await prisma.item.findMany({
+            where: { id: { in: allItemIds }, companyId: company.id },
+            select: { id: true, itemType: true },
+          })
+        : [];
+    const goodsItemSet = new Set(
+      catalogItems.filter((i) => i.itemType === "GOODS").map((i) => i.id)
+    );
+
+    const invoiceDate = body.date ? new Date(body.date) : existing.date;
+    const dueDate = body.dueDate ? new Date(body.dueDate) : null;
+    const newStatus =
+      paidPaise >= roundedPaise ? "PAID" : paidPaise > 0 ? "PARTIAL" : "UNPAID";
+
+    const voucherLines = validateBalancedVoucherLines(
+      buildInvoiceVoucherLines({
+        kind: existing.kind,
+        invoiceNo: existing.invoiceNo,
+        partyLedgerId: party.ledger.id,
+        sys,
+        subtotalPaise,
+        cgstPaise,
+        sgstPaise,
+        igstPaise,
+        roundOffPaise,
+        roundedPaise,
+      })
+    );
+
+    const updated = await runTx(async (tx) => {
+      // 1. Reverse old GOODS stock movement
+      for (const oldLine of existing.lines) {
+        if (!oldLine.itemId || !goodsItemSet.has(oldLine.itemId)) continue;
+        await tx.item.update({
+          where: { id: oldLine.itemId },
+          data: {
+            stockQty:
+              existing.kind === "SALE"
+                ? { increment: Number(oldLine.quantity) }
+                : { decrement: Number(oldLine.quantity) },
+          },
+        });
+      }
+
+      // 2. Apply new GOODS stock movement
+      for (const newLine of computedLines) {
+        if (!newLine.itemId || !goodsItemSet.has(newLine.itemId)) continue;
+        await tx.item.update({
+          where: { id: newLine.itemId },
+          data: {
+            stockQty:
+              existing.kind === "SALE"
+                ? { decrement: newLine.quantity }
+                : { increment: newLine.quantity },
+          },
+        });
+      }
+
+      // 3. Update linked accounting voucher (or create if missing)
+      let voucherId = existing.voucherId;
+      const narration = `${existing.kind === "SALE" ? "Tax Invoice" : "Purchase Bill"} ${existing.invoiceNo} - ${party.name}`;
+      if (voucherId) {
+        await tx.voucherLine.deleteMany({ where: { voucherId } });
+        await tx.voucher.update({
+          where: { id: voucherId },
+          data: {
+            date: invoiceDate,
+            narration,
+            version: { increment: 1 },
+            lines: { create: voucherLines },
+          },
+        });
+      } else {
+        const createdVoucher = await createBalancedVoucher(tx, {
+          companyId: company.id,
+          voucherType: existing.kind === "SALE" ? "SALES" : "PURCHASE",
+          date: invoiceDate,
+          narration,
+          referenceNo: existing.invoiceNo,
+          createdById: user.id,
+          lines: voucherLines,
+        });
+        voucherId = createdVoucher.id;
+      }
+
+      // 4. Replace invoice lines & update invoice totals
+      await tx.invoiceLine.deleteMany({ where: { invoiceId: existing.id } });
+      const next = await tx.invoice.update({
+        where: { id: existing.id },
+        data: {
+          partyId: party.id,
+          voucherId,
+          date: invoiceDate,
+          dueDate,
+          placeOfSupplyStateCode: party.stateCode,
+          isInterState,
+          subtotal: fromPaise(subtotalPaise),
+          discountTotal: fromPaise(discountPaise),
+          cgstTotal: fromPaise(cgstPaise),
+          sgstTotal: fromPaise(sgstPaise),
+          igstTotal: fromPaise(igstPaise),
+          roundOff: fromPaise(roundOffPaise),
+          grandTotal: fromPaise(roundedPaise),
+          status: newStatus,
+          notes: body.notes?.trim() || null,
+          version: { increment: 1 },
+          lines: { create: computedLines },
+        },
+        include: { party: true, lines: true },
+      });
+
+      await logAudit(tx, {
+        companyId: company.id,
+        userId: user.id,
+        userName: user.name,
+        action: "UPDATE",
+        entityType: "INVOICE",
+        entityId: existing.id,
+        summary: `Updated ${existing.invoiceNo} for ${party.name} (₹${fromPaise(roundedPaise).toFixed(2)})`,
+      });
+
+      return next;
+    });
+
+    return NextResponse.json({ invoice: updated });
   } catch (err) {
     return handleApiError(err);
   }

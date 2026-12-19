@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import {
   FileText,
   IndianRupee,
+  Pencil,
   Plus,
   Printer,
   Search,
@@ -49,6 +50,7 @@ export function BillingView({
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [showCreate, setShowCreate] = useState(false);
+  const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [payTarget, setPayTarget] = useState<Invoice | null>(null);
   const [busy, setBusy] = useState(false);
@@ -129,10 +131,12 @@ export function BillingView({
   }, [invoices, kind, query, statusFilter]);
 
   function openNewModal() {
+    setEditingInvoice(null);
     setPartyId(eligibleParties[0]?.id ?? "");
     setDate(new Date().toISOString().slice(0, 10));
     setDueDate("");
     setNotes("");
+    setApplyRoundOff(true);
     setInitPayAmount("");
     setInitPayRef("");
     setError(null);
@@ -163,6 +167,31 @@ export function BillingView({
     setShowCreate(true);
   }
 
+  function openEditModal(inv: Invoice) {
+    setEditingInvoice(inv);
+    setPartyId(inv.partyId);
+    setDate(new Date(inv.date).toISOString().slice(0, 10));
+    setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "");
+    setNotes(inv.notes || "");
+    setApplyRoundOff(Number(inv.roundOff) !== 0);
+    setInitPayAmount("");
+    setInitPayRef("");
+    setError(null);
+    setLines(
+      inv.lines.map((l) => ({
+        itemId: l.itemId || "",
+        itemName: l.itemName,
+        hsnCode: l.hsnCode || "",
+        quantity: Number(l.quantity),
+        unit: l.unit,
+        rate: Number(l.rate),
+        discountPct: Number(l.discountPct),
+        gstRate: Number(l.gstRate),
+      }))
+    );
+    setShowCreate(true);
+  }
+
   function pickCatalogItem(idx: number, itemId: string) {
     const found = items.find((i) => i.id === itemId);
     setLines((prev) =>
@@ -184,7 +213,7 @@ export function BillingView({
     );
   }
 
-  async function handleCreateInvoice(e: React.FormEvent) {
+  async function handleSaveInvoice(e: React.FormEvent) {
     e.preventDefault();
     const chosenPartyId = partyId || eligibleParties[0]?.id;
     if (!chosenPartyId) {
@@ -194,8 +223,9 @@ export function BillingView({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/invoices", {
-        method: "POST",
+      const url = editingInvoice ? `/api/invoices/${editingInvoice.id}` : "/api/invoices";
+      const res = await fetch(url, {
+        method: editingInvoice ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind,
@@ -204,15 +234,20 @@ export function BillingView({
           dueDate: dueDate || undefined,
           notes,
           applyRoundOff,
-          initialPaymentAmount: Number(initPayAmount) || 0,
-          initialPaymentMode: initPayMode,
-          initialPaymentRef: initPayRef,
+          ...(editingInvoice
+            ? {}
+            : {
+                initialPaymentAmount: Number(initPayAmount) || 0,
+                initialPaymentMode: initPayMode,
+                initialPaymentRef: initPayRef,
+              }),
           lines,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save invoice");
       setShowCreate(false);
+      setEditingInvoice(null);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save invoice");
@@ -412,6 +447,16 @@ export function BillingView({
                             Pay
                           </button>
                         )}
+                        {canBill && inv.status !== "VOID" && (
+                          <button
+                            disabled={busy}
+                            onClick={() => openEditModal(inv)}
+                            title={kind === "SALE" ? "Edit Invoice" : "Edit Purchase Bill"}
+                            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
                         {canVoid && (
                           <button
                             disabled={busy}
@@ -443,7 +488,11 @@ export function BillingView({
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 sticky top-0 bg-white z-10">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  {kind === "SALE" ? "Create GST Sales Invoice" : "Record Purchase Bill"}
+                  {editingInvoice
+                    ? `Edit ${kind === "SALE" ? "Sales Invoice" : "Purchase Bill"} — ${editingInvoice.invoiceNo}`
+                    : kind === "SALE"
+                      ? "Create GST Sales Invoice"
+                      : "Record Purchase Bill"}
                 </h3>
                 <p className="text-xs text-slate-500">
                   Place of supply:{" "}
@@ -460,7 +509,7 @@ export function BillingView({
               </button>
             </div>
 
-            <form onSubmit={handleCreateInvoice} className="p-6 space-y-5">
+            <form onSubmit={handleSaveInvoice} className="p-6 space-y-5">
               <div className="grid sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -679,40 +728,50 @@ export function BillingView({
               {/* Totals + Optional Immediate Payment */}
               <div className="grid sm:grid-cols-2 gap-6 items-start">
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                  <div className="text-xs font-semibold text-slate-700">
-                    Optional Immediate {kind === "SALE" ? "Receipt" : "Payment"}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="Amount received/paid (₹)"
-                      value={initPayAmount}
-                      onChange={(e) => setInitPayAmount(e.target.value)}
-                      className="px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
-                    />
-                    <select
-                      value={initPayMode}
-                      onChange={(e) =>
-                        setInitPayMode(e.target.value as "BANK" | "CASH" | "UPI" | "CARD" | "CHEQUE")
-                      }
-                      className="px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
-                    >
-                      <option value="UPI">UPI</option>
-                      <option value="BANK">Bank Transfer / NEFT</option>
-                      <option value="CASH">Cash</option>
-                      <option value="CARD">Card</option>
-                      <option value="CHEQUE">Cheque</option>
-                    </select>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="Reference / UTR / Cheque # (optional)"
-                    value={initPayRef}
-                    onChange={(e) => setInitPayRef(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
-                  />
+                  {!editingInvoice ? (
+                    <>
+                      <div className="text-xs font-semibold text-slate-700">
+                        Optional Immediate {kind === "SALE" ? "Receipt" : "Payment"}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Amount received/paid (₹)"
+                          value={initPayAmount}
+                          onChange={(e) => setInitPayAmount(e.target.value)}
+                          className="px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+                        />
+                        <select
+                          value={initPayMode}
+                          onChange={(e) =>
+                            setInitPayMode(e.target.value as "BANK" | "CASH" | "UPI" | "CARD" | "CHEQUE")
+                          }
+                          className="px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="UPI">UPI</option>
+                          <option value="BANK">Bank Transfer / NEFT</option>
+                          <option value="CASH">Cash</option>
+                          <option value="CARD">Card</option>
+                          <option value="CHEQUE">Cheque</option>
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Reference / UTR / Cheque # (optional)"
+                        value={initPayRef}
+                        onChange={(e) => setInitPayRef(e.target.value)}
+                        className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+                      />
+                    </>
+                  ) : (
+                    <div className="text-xs text-slate-600">
+                      Editing <strong>{editingInvoice.invoiceNo}</strong> automatically updates its
+                      double-entry voucher and inventory stock. Payments are managed via the{" "}
+                      <strong>Pay</strong> button.
+                    </div>
+                  )}
                   <textarea
                     rows={2}
                     placeholder="Notes / Terms (optional)"
@@ -781,7 +840,7 @@ export function BillingView({
                   disabled={busy}
                   className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-50"
                 >
-                  {busy ? "Posting..." : "Save & Post Double-Entry Voucher"}
+                  {busy ? "Posting..." : editingInvoice ? "Update & Re-Post Voucher" : "Save & Post Double-Entry Voucher"}
                 </button>
               </div>
             </form>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BookOpen, Layers, Plus, Scale, X } from "lucide-react";
+import { BookOpen, Layers, Pencil, Plus, Scale, Trash2, X } from "lucide-react";
 import { formatINR, fromPaise, toPaise } from "@/lib/money";
 import type { AccountGroup, LedgerBalance, Role, Voucher } from "@/components/types";
 
@@ -52,14 +52,18 @@ export function AccountingView({
   onRefresh: () => Promise<void>;
 }) {
   const canAccount = role === "OWNER" || role === "ACCOUNTANT";
+  const canVoid = role === "OWNER" || role === "ACCOUNTANT";
 
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [showVoucherModal, setShowVoucherModal] = useState(false);
+  const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
   const [showLedgerModal, setShowLedgerModal] = useState(false);
+  const [editingLedger, setEditingLedger] = useState<LedgerBalance | null>(null);
   const [statement, setStatement] = useState<StatementPayload | null>(null);
   const [loadingStmt, setLoadingStmt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Manual Voucher form
   const [vType, setVType] = useState<"JOURNAL" | "CONTRA" | "EXPENSE" | "RECEIPT" | "PAYMENT">("JOURNAL");
@@ -111,13 +115,47 @@ export function AccountingView({
     }
   }, [statementLedgerId]);
 
-  async function handlePostVoucher(e: React.FormEvent) {
+  function openNewVoucher() {
+    setEditingVoucherId(null);
+    setVType("JOURNAL");
+    setVDate(new Date().toISOString().slice(0, 10));
+    setVNarration("");
+    setError(null);
+    setVLines([
+      { ledgerId: ledgers[0]?.ledgerId || "", debit: "", credit: "" },
+      { ledgerId: ledgers[1]?.ledgerId || "", debit: "", credit: "" },
+    ]);
+    setShowVoucherModal(true);
+  }
+
+  function openEditVoucher(v: Voucher) {
+    setEditingVoucherId(v.id);
+    setVType(
+      (["JOURNAL", "CONTRA", "EXPENSE", "RECEIPT", "PAYMENT"].includes(v.voucherType)
+        ? v.voucherType
+        : "JOURNAL") as "JOURNAL" | "CONTRA" | "EXPENSE" | "RECEIPT" | "PAYMENT"
+    );
+    setVDate(new Date(v.date).toISOString().slice(0, 10));
+    setVNarration(v.narration || "");
+    setError(null);
+    setVLines(
+      v.lines.map((l) => ({
+        ledgerId: l.ledger.id,
+        debit: Number(l.debit) > 0 ? String(l.debit) : "",
+        credit: Number(l.credit) > 0 ? String(l.credit) : "",
+      }))
+    );
+    setShowVoucherModal(true);
+  }
+
+  async function handleSaveVoucher(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/vouchers", {
-        method: "POST",
+      const url = editingVoucherId ? `/api/vouchers/${editingVoucherId}` : "/api/vouchers";
+      const res = await fetch(url, {
+        method: editingVoucherId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           voucherType: vType,
@@ -131,26 +169,68 @@ export function AccountingView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to post voucher");
+      if (!res.ok) throw new Error(data.error || "Failed to save voucher");
       setShowVoucherModal(false);
+      setEditingVoucherId(null);
       setVNarration("");
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to post voucher");
+      setError(err instanceof Error ? err.message : "Failed to save voucher");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleCreateLedger(e: React.FormEvent) {
+  async function handleDeleteVoucher(v: Voucher) {
+    const msg =
+      v.status === "VOID"
+        ? `Permanently delete voided voucher ${v.voucherNo}?`
+        : `Void voucher ${v.voucherNo}?`;
+    if (!confirm(msg)) return;
+    setActionError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/vouchers/${v.id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to void/delete voucher");
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not void/delete voucher");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openNewLedger() {
+    setEditingLedger(null);
+    setLName("");
+    setLGroupId(groups[0]?.id || "");
+    setLOpening("0");
+    setLOpeningType("DR");
+    setError(null);
+    setShowLedgerModal(true);
+  }
+
+  function openEditLedger(l: LedgerBalance) {
+    setEditingLedger(l);
+    setLName(l.ledgerName);
+    setLGroupId(l.groupId);
+    setLOpening(String(l.openingBalance ?? 0));
+    setLOpeningType(l.openingType ?? "DR");
+    setError(null);
+    setShowLedgerModal(true);
+  }
+
+  async function handleSaveLedger(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/ledgers", {
-        method: "POST",
+        method: editingLedger ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(editingLedger ? { id: editingLedger.ledgerId } : {}),
           name: lName,
           groupId: lGroupId || groups[0]?.id,
           openingBalance: Number(lOpening) || 0,
@@ -158,13 +238,32 @@ export function AccountingView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create ledger");
+      if (!res.ok) throw new Error(data.error || "Failed to save ledger");
       setShowLedgerModal(false);
+      setEditingLedger(null);
       setLName("");
       setLOpening("0");
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create ledger");
+      setError(err instanceof Error ? err.message : "Failed to save ledger");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteLedger(l: LedgerBalance) {
+    if (!confirm(`Delete ledger "${l.ledgerName}"?`)) return;
+    setActionError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/ledgers?id=${encodeURIComponent(l.ledgerId)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to delete ledger");
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not delete ledger");
     } finally {
       setBusy(false);
     }
@@ -172,6 +271,14 @@ export function AccountingView({
 
   return (
     <div className="space-y-5">
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold px-2">
+            ×
+          </button>
+        </div>
+      )}
       {mode === "VOUCHERS" ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -186,14 +293,7 @@ export function AccountingView({
             </div>
             {canAccount && (
               <button
-                onClick={() => {
-                  setError(null);
-                  setVLines([
-                    { ledgerId: ledgers[0]?.ledgerId || "", debit: "", credit: "" },
-                    { ledgerId: ledgers[1]?.ledgerId || "", debit: "", credit: "" },
-                  ]);
-                  setShowVoucherModal(true);
-                }}
+                onClick={openNewVoucher}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
               >
                 <Plus className="w-4 h-4" />
@@ -243,7 +343,31 @@ export function AccountingView({
                       {new Date(v.date).toLocaleDateString("en-IN")}
                     </span>
                   </div>
-                  <div className="text-xs text-slate-500">Posted by {v.createdBy.name}</div>
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <span>Posted by {v.createdBy.name}</span>
+                    {canAccount &&
+                      v.status !== "VOID" &&
+                      !["SALES", "PURCHASE"].includes(v.voucherType) && (
+                        <button
+                          disabled={busy}
+                          onClick={() => openEditVoucher(v)}
+                          title="Edit voucher"
+                          className="p-1 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    {canVoid && !["SALES", "PURCHASE"].includes(v.voucherType) && (
+                      <button
+                        disabled={busy}
+                        onClick={() => void handleDeleteVoucher(v)}
+                        title={v.status === "VOID" ? "Delete permanently" : "Void voucher"}
+                        className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {v.narration && <p className="text-xs text-slate-600 mt-2 mb-2">{v.narration}</p>}
                 <table className="w-full text-xs">
@@ -279,11 +403,7 @@ export function AccountingView({
             </div>
             {canAccount && (
               <button
-                onClick={() => {
-                  setError(null);
-                  setLGroupId(groups[0]?.id || "");
-                  setShowLedgerModal(true);
-                }}
+                onClick={openNewLedger}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
               >
                 <Plus className="w-4 h-4" />
@@ -328,14 +448,36 @@ export function AccountingView({
                           ? `${formatINR(l.closingCr)} Cr`
                           : formatINR(0)}
                     </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <button
-                        onClick={() => void loadStatement(l.ledgerId)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        Statement
-                      </button>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          onClick={() => void loadStatement(l.ledgerId)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          Statement
+                        </button>
+                        {canAccount && (
+                          <button
+                            disabled={busy}
+                            onClick={() => openEditLedger(l)}
+                            title="Edit ledger"
+                            className="p-1 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canVoid && !l.isSystem && !l.partyId && (
+                          <button
+                            disabled={busy}
+                            onClick={() => void handleDeleteLedger(l)}
+                            title="Delete unused ledger"
+                            className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -350,12 +492,14 @@ export function AccountingView({
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Post Double-Entry Voucher</h3>
+              <h3 className="text-lg font-bold">
+                {editingVoucherId ? "Edit Double-Entry Voucher" : "Post Double-Entry Voucher"}
+              </h3>
               <button onClick={() => setShowVoucherModal(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handlePostVoucher} className="space-y-4">
+            <form onSubmit={handleSaveVoucher} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">Voucher Type</label>
@@ -518,7 +662,7 @@ export function AccountingView({
                   disabled={busy || !voucherTotals.balanced}
                   className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg font-semibold disabled:opacity-50"
                 >
-                  {busy ? "Posting..." : "Post Voucher"}
+                  {busy ? "Saving..." : editingVoucherId ? "Update Voucher" : "Post Voucher"}
                 </button>
               </div>
             </form>
@@ -531,29 +675,33 @@ export function AccountingView({
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">Create Ledger Account</h3>
+              <h3 className="text-lg font-bold">
+                {editingLedger ? "Edit Ledger Account" : "Create Ledger Account"}
+              </h3>
               <button onClick={() => setShowLedgerModal(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateLedger} className="space-y-3">
+            <form onSubmit={handleSaveLedger} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium mb-1">Ledger Name</label>
                 <input
                   type="text"
                   required
+                  disabled={Boolean(editingLedger?.isSystem)}
                   value={lName}
                   onChange={(e) => setLName(e.target.value)}
                   placeholder="e.g. ICICI Bank Current A/c"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg disabled:bg-slate-50"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1">Under Group</label>
                 <select
+                  disabled={Boolean(editingLedger?.isSystem)}
                   value={lGroupId}
                   onChange={(e) => setLGroupId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg disabled:bg-slate-50"
                 >
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>

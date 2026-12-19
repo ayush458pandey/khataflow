@@ -2,10 +2,11 @@ import {
   Prisma,
   type AccountNature,
   type DrCr,
+  type InvoiceKind,
   type PartyType,
   type VoucherType,
 } from "@prisma/client";
-import { fromPaise, toPaise } from "@/lib/money";
+import { calculateInvoiceLine, fromPaise, toPaise, type ComputedInvoiceLine } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
 export type TxClient = Prisma.TransactionClient | typeof prisma;
@@ -171,19 +172,8 @@ export interface VoucherLineInput {
   description?: string | null;
 }
 
-export async function createBalancedVoucher(
-  tx: TxClient,
-  params: {
-    companyId: string;
-    voucherType: VoucherType;
-    date: Date;
-    narration?: string | null;
-    referenceNo?: string | null;
-    createdById: string;
-    lines: VoucherLineInput[];
-  }
-) {
-  const cleanLines = params.lines
+export function validateBalancedVoucherLines(lines: VoucherLineInput[]) {
+  const cleanLines = lines
     .map((l) => ({
       ledgerId: l.ledgerId,
       debitPaise: toPaise(l.debit),
@@ -213,6 +203,156 @@ export async function createBalancedVoucher(
     );
   }
 
+  return cleanLines.map((l) => ({
+    ledgerId: l.ledgerId,
+    debit: fromPaise(l.debitPaise),
+    credit: fromPaise(l.creditPaise),
+    description: l.description,
+  }));
+}
+
+export function computeInvoiceTotals(
+  rawLines: Array<{
+    itemId?: string | null;
+    itemName: string;
+    hsnCode?: string | null;
+    quantity: number;
+    unit?: string;
+    rate: number;
+    discountPct?: number;
+    gstRate: number;
+  }>,
+  isInterState: boolean,
+  applyRoundOff: boolean
+) {
+  const computedLines: ComputedInvoiceLine[] = rawLines
+    .filter((l) => l.itemName?.trim() && Number(l.quantity) > 0)
+    .map((l) => calculateInvoiceLine(l, isInterState));
+
+  if (computedLines.length === 0) {
+    throw new Error("At least one valid line item with quantity > 0 is required.");
+  }
+
+  let subtotalPaise = 0;
+  let discountPaise = 0;
+  let cgstPaise = 0;
+  let sgstPaise = 0;
+  let igstPaise = 0;
+  let rawTotalPaise = 0;
+
+  for (const line of computedLines) {
+    const gross = Math.round(line.quantity * toPaise(line.rate));
+    const disc = gross - toPaise(line.taxableAmount);
+    subtotalPaise += toPaise(line.taxableAmount);
+    discountPaise += Math.max(0, disc);
+    cgstPaise += toPaise(line.cgstAmount);
+    sgstPaise += toPaise(line.sgstAmount);
+    igstPaise += toPaise(line.igstAmount);
+    rawTotalPaise += toPaise(line.lineTotal);
+  }
+
+  const roundedPaise = applyRoundOff ? Math.round(rawTotalPaise / 100) * 100 : rawTotalPaise;
+  const roundOffPaise = roundedPaise - rawTotalPaise;
+
+  return {
+    computedLines,
+    subtotalPaise,
+    discountPaise,
+    cgstPaise,
+    sgstPaise,
+    igstPaise,
+    roundOffPaise,
+    roundedPaise,
+  };
+}
+
+export function buildInvoiceVoucherLines(params: {
+  kind: InvoiceKind;
+  invoiceNo: string;
+  partyLedgerId: string;
+  sys: Map<string, string>;
+  subtotalPaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  roundOffPaise: number;
+  roundedPaise: number;
+}): VoucherLineInput[] {
+  const {
+    kind,
+    invoiceNo,
+    partyLedgerId,
+    sys,
+    subtotalPaise,
+    cgstPaise,
+    sgstPaise,
+    igstPaise,
+    roundOffPaise,
+    roundedPaise,
+  } = params;
+  const voucherLines: VoucherLineInput[] = [];
+
+  if (kind === "SALE") {
+    voucherLines.push({
+      ledgerId: partyLedgerId,
+      debit: fromPaise(roundedPaise),
+      credit: 0,
+      description: `Invoice ${invoiceNo}`,
+    });
+    voucherLines.push({
+      ledgerId: sys.get("SALES")!,
+      debit: 0,
+      credit: fromPaise(subtotalPaise),
+      description: `Sales - ${invoiceNo}`,
+    });
+    if (cgstPaise > 0) voucherLines.push({ ledgerId: sys.get("CGST_OUT")!, debit: 0, credit: fromPaise(cgstPaise) });
+    if (sgstPaise > 0) voucherLines.push({ ledgerId: sys.get("SGST_OUT")!, debit: 0, credit: fromPaise(sgstPaise) });
+    if (igstPaise > 0) voucherLines.push({ ledgerId: sys.get("IGST_OUT")!, debit: 0, credit: fromPaise(igstPaise) });
+    if (roundOffPaise > 0) {
+      voucherLines.push({ ledgerId: sys.get("ROUND_OFF")!, debit: 0, credit: fromPaise(roundOffPaise) });
+    } else if (roundOffPaise < 0) {
+      voucherLines.push({ ledgerId: sys.get("ROUND_OFF")!, debit: fromPaise(-roundOffPaise), credit: 0 });
+    }
+  } else {
+    voucherLines.push({
+      ledgerId: sys.get("PURCHASE")!,
+      debit: fromPaise(subtotalPaise),
+      credit: 0,
+      description: `Purchase - ${invoiceNo}`,
+    });
+    if (cgstPaise > 0) voucherLines.push({ ledgerId: sys.get("CGST_IN")!, debit: fromPaise(cgstPaise), credit: 0 });
+    if (sgstPaise > 0) voucherLines.push({ ledgerId: sys.get("SGST_IN")!, debit: fromPaise(sgstPaise), credit: 0 });
+    if (igstPaise > 0) voucherLines.push({ ledgerId: sys.get("IGST_IN")!, debit: fromPaise(igstPaise), credit: 0 });
+    if (roundOffPaise > 0) {
+      voucherLines.push({ ledgerId: sys.get("ROUND_OFF")!, debit: fromPaise(roundOffPaise), credit: 0 });
+    } else if (roundOffPaise < 0) {
+      voucherLines.push({ ledgerId: sys.get("ROUND_OFF")!, debit: 0, credit: fromPaise(-roundOffPaise) });
+    }
+    voucherLines.push({
+      ledgerId: partyLedgerId,
+      debit: 0,
+      credit: fromPaise(roundedPaise),
+      description: `Bill ${invoiceNo}`,
+    });
+  }
+
+  return voucherLines;
+}
+
+export async function createBalancedVoucher(
+  tx: TxClient,
+  params: {
+    companyId: string;
+    voucherType: VoucherType;
+    date: Date;
+    narration?: string | null;
+    referenceNo?: string | null;
+    createdById: string;
+    lines: VoucherLineInput[];
+  }
+) {
+  const cleanLines = validateBalancedVoucherLines(params.lines);
+
   const company = await tx.company.update({
     where: { id: params.companyId },
     data: { nextVoucherNo: { increment: 1 } },
@@ -232,12 +372,7 @@ export async function createBalancedVoucher(
       referenceNo: params.referenceNo?.trim() || null,
       createdById: params.createdById,
       lines: {
-        create: cleanLines.map((l) => ({
-          ledgerId: l.ledgerId,
-          debit: fromPaise(l.debitPaise),
-          credit: fromPaise(l.creditPaise),
-          description: l.description,
-        })),
+        create: cleanLines,
       },
     },
     include: {
@@ -279,10 +414,13 @@ export interface LedgerBalanceRow {
   ledgerId: string;
   ledgerName: string;
   code: string | null;
+  isSystem: boolean;
   groupId: string;
   groupName: string;
   nature: AccountNature;
   partyId: string | null;
+  openingBalance: number;
+  openingType: DrCr;
   openingSigned: number;
   periodDebit: number;
   periodCredit: number;
@@ -342,10 +480,13 @@ export async function computeLedgerBalances(
       ledgerId: l.id,
       ledgerName: l.name,
       code: l.code,
+      isSystem: l.isSystem,
       groupId: l.groupId,
       groupName: l.group.name,
       nature: l.group.nature,
       partyId: l.partyId,
+      openingBalance: fromPaise(openPaise),
+      openingType: l.openingType,
       openingSigned: fromPaise(openingSignedPaise),
       periodDebit: fromPaise(period.drPaise),
       periodCredit: fromPaise(period.crPaise),

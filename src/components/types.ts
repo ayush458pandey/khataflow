@@ -140,10 +140,13 @@ export interface LedgerBalance {
   ledgerId: string;
   ledgerName: string;
   code: string | null;
+  isSystem: boolean;
   groupId: string;
   groupName: string;
   nature: "ASSET" | "LIABILITY" | "INCOME" | "EXPENSE" | "EQUITY";
   partyId: string | null;
+  openingBalance: number;
+  openingType: "DR" | "CR";
   openingSigned: number;
   periodDebit: number;
   periodCredit: number;
