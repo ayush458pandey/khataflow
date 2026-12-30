@@ -32,6 +32,7 @@ interface DraftLine {
 export function BillingView({
   kind,
   defaultOpen = false,
+  defaultPartyId = null,
   company,
   role,
   invoices,
@@ -42,6 +43,7 @@ export function BillingView({
 }: {
   kind: "SALE" | "PURCHASE";
   defaultOpen?: boolean;
+  defaultPartyId?: string | null;
   company: Company;
   role: Role;
   invoices: Invoice[];
@@ -75,7 +77,8 @@ export function BillingView({
   );
 
   const [invoiceNoInput, setInvoiceNoInput] = useState("");
-  const [partyId, setPartyId] = useState("");
+  const [partyId, setPartyId] = useState(() => defaultPartyId || "");
+  const [showAllParties, setShowAllParties] = useState(false);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
@@ -154,7 +157,15 @@ export function BillingView({
     );
   }, [items, stockSearch]);
 
-  const activeParty = parties.find((p) => p.id === (partyId || eligibleParties[0]?.id));
+  const selectableParties = useMemo(() => {
+    if (showAllParties) return parties;
+    const selectedOutside = parties.find(
+      (p) => p.id === partyId && !eligibleParties.some((ep) => ep.id === p.id)
+    );
+    return selectedOutside ? [selectedOutside, ...eligibleParties] : eligibleParties;
+  }, [showAllParties, parties, eligibleParties, partyId]);
+
+  const activeParty = parties.find((p) => p.id === (partyId || selectableParties[0]?.id));
   const isInterState = activeParty ? activeParty.stateCode !== company.stateCode : false;
 
   const computedPreview = useMemo(() => {
@@ -287,13 +298,13 @@ export function BillingView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Failed to create ${partyRoleLabel}`);
+      await onRefresh();
       setPartyId(data.party.id);
       setQpName("");
       setQpPhone("");
       setQpGstin("");
       setQpAddress("");
       setShowQuickParty(false);
-      await onRefresh();
     } catch (err) {
       setQuickPartyError(err instanceof Error ? err.message : `Could not create ${partyRoleLabel}`);
     } finally {
@@ -382,9 +393,9 @@ export function BillingView({
 
   async function handleSaveInvoice(e: React.FormEvent) {
     e.preventDefault();
-    const chosenPartyId = partyId || eligibleParties[0]?.id;
+    const chosenPartyId = partyId || selectableParties[0]?.id;
     if (!chosenPartyId) {
-      setError(`Please create a ${kind === "SALE" ? "customer" : "supplier"} in Parties first.`);
+      setError(`Please create a ${partyRoleLabel} first.`);
       return;
     }
     setBusy(true);
@@ -735,19 +746,28 @@ export function BillingView({
                   </div>
                   <select
                     required
-                    value={partyId || eligibleParties[0]?.id || ""}
+                    value={partyId || selectableParties[0]?.id || ""}
                     onChange={(e) => setPartyId(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   >
-                    {eligibleParties.length === 0 && (
+                    {selectableParties.length === 0 && (
                       <option value="">No {partyRoleLabel} available</option>
                     )}
-                    {eligibleParties.map((p) => (
+                    {selectableParties.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.stateCode})
+                        {showAllParties ? ` · ${p.type === "SUPPLIER" ? "Creditor" : p.type === "CUSTOMER" ? "Debtor" : "Both"}` : ""}
                       </option>
                     ))}
                   </select>
+                  <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showAllParties}
+                      onChange={(e) => setShowAllParties(e.target.checked)}
+                    />
+                    Show all parties (Suppliers & Customers)
+                  </label>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>

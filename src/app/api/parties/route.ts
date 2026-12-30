@@ -138,11 +138,27 @@ export async function PATCH(req: Request) {
         },
       });
 
-      if (existing.ledger && nextName !== existing.name) {
-        await tx.ledger.update({
-          where: { id: existing.ledger.id },
-          data: { name: nextName },
-        });
+      if (existing.ledger) {
+        const ledgerUpdate: { name?: string; groupId?: string } = {};
+        if (nextName !== existing.name) {
+          ledgerUpdate.name = nextName;
+        }
+        if (body.type && body.type !== existing.type) {
+          const targetGroupName =
+            body.type === "SUPPLIER" ? "Sundry Creditors" : "Sundry Debtors";
+          const targetGroup = await tx.accountGroup.findUnique({
+            where: { companyId_name: { companyId: company.id, name: targetGroupName } },
+          });
+          if (targetGroup) {
+            ledgerUpdate.groupId = targetGroup.id;
+          }
+        }
+        if (Object.keys(ledgerUpdate).length > 0) {
+          await tx.ledger.update({
+            where: { id: existing.ledger.id },
+            data: ledgerUpdate,
+          });
+        }
       }
 
       await logAudit(tx, {

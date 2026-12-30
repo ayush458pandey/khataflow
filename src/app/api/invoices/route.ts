@@ -6,6 +6,7 @@ import {
   buildInvoiceVoucherLines,
   computeInvoiceTotals,
   createBalancedVoucher,
+  ensurePartyLedger,
   getSystemLedgerMap,
   logAudit,
 } from "@/lib/accounting";
@@ -86,14 +87,14 @@ export async function POST(req: Request) {
       getSystemLedgerMap(prisma, company.id),
     ]);
 
-    if (!party || !party.ledger) {
+    if (!party) {
       return NextResponse.json(
-        { error: "Party or linked accounting ledger not found." },
+        { error: "Selected party was not found." },
         { status: 404 }
       );
     }
 
-    const partyLedgerId = party.ledger.id;
+    const existingPartyLedgerId = party.ledger?.id ?? null;
     const isInterState = party.stateCode !== company.stateCode;
     const {
       computedLines,
@@ -128,6 +129,8 @@ export async function POST(req: Request) {
     const customInvoiceNo = body.invoiceNo?.trim();
 
     const created = await runTx(async (tx) => {
+      const partyLedgerId =
+        existingPartyLedgerId ?? (await ensurePartyLedger(tx, company.id, party)).id;
       let invoiceNo = customInvoiceNo;
       if (!invoiceNo) {
         // Increment invoice/purchase sequence atomically

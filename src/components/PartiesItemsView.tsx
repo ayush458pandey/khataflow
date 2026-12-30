@@ -13,6 +13,7 @@ export function PartiesItemsView({
   items,
   onRefresh,
   onOpenLedger,
+  onCreateVoucherForParty,
 }: {
   mode: "PARTIES" | "ITEMS";
   role: Role;
@@ -20,6 +21,7 @@ export function PartiesItemsView({
   items: Item[];
   onRefresh: () => Promise<void>;
   onOpenLedger: (ledgerId: string) => void;
+  onCreateVoucherForParty?: (party: Party) => void;
 }) {
   const canEdit = role !== "VIEWER";
   const canDelete = role === "OWNER" || role === "ACCOUNTANT";
@@ -279,6 +281,15 @@ export function PartiesItemsView({
                   </td>
                   <td className="py-3 px-4 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-2">
+                      {canEdit && onCreateVoucherForParty && (
+                        <button
+                          onClick={() => onCreateVoucherForParty(p)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold"
+                        >
+                          <Plus className="w-3 h-3" />
+                          {p.type === "SUPPLIER" ? "Purchase" : "Sale"}
+                        </button>
+                      )}
                       {p.ledger && (
                         <button
                           onClick={() => onOpenLedger(p.ledger!.id)}

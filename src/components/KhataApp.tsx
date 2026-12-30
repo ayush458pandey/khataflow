@@ -58,6 +58,7 @@ export function KhataApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [tab, setTab] = useState<NavTab>("DASHBOARD");
   const [autoOpenKind, setAutoOpenKind] = useState<"SALE" | "PURCHASE" | null>(null);
+  const [autoPartyId, setAutoPartyId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [statementLedgerId, setStatementLedgerId] = useState<string | null>(null);
 
@@ -73,16 +74,16 @@ export function KhataApp() {
 
   const loadWorkspaceData = useCallback(async (role?: string | null) => {
     const requests = [
-      fetch("/api/reports"),
-      fetch("/api/invoices"),
-      fetch("/api/parties"),
-      fetch("/api/items"),
-      fetch("/api/vouchers"),
-      fetch("/api/ledgers"),
-      fetch("/api/team"),
+      fetch("/api/reports", { cache: "no-store" }),
+      fetch("/api/invoices", { cache: "no-store" }),
+      fetch("/api/parties", { cache: "no-store" }),
+      fetch("/api/items", { cache: "no-store" }),
+      fetch("/api/vouchers", { cache: "no-store" }),
+      fetch("/api/ledgers", { cache: "no-store" }),
+      fetch("/api/team", { cache: "no-store" }),
     ];
     if (role === "OWNER" || role === "ACCOUNTANT") {
-      requests.push(fetch("/api/audit?limit=100"));
+      requests.push(fetch("/api/audit?limit=100", { cache: "no-store" }));
     }
 
     const responses = await Promise.all(requests);
@@ -238,7 +239,8 @@ export function KhataApp() {
     { id: "TEAM", label: "Team & Settings", icon: Settings },
   ];
 
-  function openQuickBilling(targetKind: "SALE" | "PURCHASE") {
+  function openQuickBilling(targetKind: "SALE" | "PURCHASE", targetPartyId?: string) {
+    setAutoPartyId(targetPartyId ?? null);
     setAutoOpenKind(targetKind);
     setTab(targetKind === "SALE" ? "SALES" : "PURCHASES");
     setMobileNavOpen(false);
@@ -337,6 +339,7 @@ export function KhataApp() {
                 key={item.id}
                 onClick={() => {
                   setAutoOpenKind(null);
+                  setAutoPartyId(null);
                   setTab(item.id);
                   setMobileNavOpen(false);
                 }}
@@ -526,9 +529,10 @@ export function KhataApp() {
 
         {tab === "SALES" && (
           <BillingView
-            key={`SALE-${autoOpenKind === "SALE" ? "open" : "list"}`}
+            key={`SALE-${autoOpenKind === "SALE" ? autoPartyId || "open" : "list"}`}
             kind="SALE"
             defaultOpen={autoOpenKind === "SALE"}
+            defaultPartyId={autoOpenKind === "SALE" ? autoPartyId : null}
             company={company}
             role={role}
             invoices={invoices}
@@ -541,9 +545,10 @@ export function KhataApp() {
 
         {tab === "PURCHASES" && (
           <BillingView
-            key={`PURCHASE-${autoOpenKind === "PURCHASE" ? "open" : "list"}`}
+            key={`PURCHASE-${autoOpenKind === "PURCHASE" ? autoPartyId || "open" : "list"}`}
             kind="PURCHASE"
             defaultOpen={autoOpenKind === "PURCHASE"}
+            defaultPartyId={autoOpenKind === "PURCHASE" ? autoPartyId : null}
             company={company}
             role={role}
             invoices={invoices}
@@ -564,6 +569,9 @@ export function KhataApp() {
             onOpenLedger={(ledgerId) => {
               setStatementLedgerId(ledgerId);
               setTab("LEDGERS");
+            }}
+            onCreateVoucherForParty={(party) => {
+              openQuickBilling(party.type === "SUPPLIER" ? "PURCHASE" : "SALE", party.id);
             }}
           />
         )}

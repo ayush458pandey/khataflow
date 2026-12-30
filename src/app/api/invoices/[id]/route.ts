@@ -6,6 +6,7 @@ import {
   buildInvoiceVoucherLines,
   computeInvoiceTotals,
   createBalancedVoucher,
+  ensurePartyLedger,
   getSystemLedgerMap,
   logAudit,
   validateBalancedVoucherLines,
@@ -214,12 +215,15 @@ export async function PATCH(
     if (existing.status === "VOID") {
       return NextResponse.json({ error: "Cannot edit a voided invoice." }, { status: 400 });
     }
-    if (!party || !party.ledger) {
+    if (!party) {
       return NextResponse.json(
-        { error: "Party or linked accounting ledger not found." },
+        { error: "Selected party was not found." },
         { status: 404 }
       );
     }
+
+    const resolvedPartyLedgerId =
+      party.ledger?.id ?? (await ensurePartyLedger(prisma, company.id, party)).id;
 
     const isInterState = party.stateCode !== company.stateCode;
     const {
@@ -277,7 +281,7 @@ export async function PATCH(
       buildInvoiceVoucherLines({
         kind: existing.kind,
         invoiceNo: nextInvoiceNo,
-        partyLedgerId: party.ledger.id,
+        partyLedgerId: resolvedPartyLedgerId,
         sys,
         subtotalPaise,
         cgstPaise,

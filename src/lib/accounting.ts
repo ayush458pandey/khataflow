@@ -105,6 +105,59 @@ export async function getSystemLedgerMap(tx: TxClient, companyId: string) {
   return map;
 }
 
+export async function ensurePartyLedger(
+  tx: TxClient,
+  companyId: string,
+  party: { id: string; name: string; type: PartyType }
+) {
+  const existingLinked = await tx.ledger.findUnique({
+    where: { partyId: party.id },
+  });
+  if (existingLinked) return existingLinked;
+
+  const groupName = party.type === "SUPPLIER" ? "Sundry Creditors" : "Sundry Debtors";
+  let group = await tx.accountGroup.findUnique({
+    where: { companyId_name: { companyId, name: groupName } },
+  });
+  if (!group) {
+    group = await tx.accountGroup.create({
+      data: {
+        companyId,
+        name: groupName,
+        nature: party.type === "SUPPLIER" ? "LIABILITY" : "ASSET",
+        isSystem: true,
+      },
+    });
+  }
+
+  const baseName = party.name.trim();
+  const sameName = await tx.ledger.findUnique({
+    where: { companyId_name: { companyId, name: baseName } },
+  });
+  if (sameName && !sameName.partyId && !sameName.isSystem) {
+    return tx.ledger.update({
+      where: { id: sameName.id },
+      data: { partyId: party.id, groupId: group.id },
+    });
+  }
+
+  const uniqueName = sameName
+    ? `${baseName} (${party.type === "SUPPLIER" ? "Supplier" : "Party"})`
+    : baseName;
+
+  return tx.ledger.create({
+    data: {
+      companyId,
+      groupId: group.id,
+      name: uniqueName,
+      openingBalance: 0,
+      openingType: party.type === "SUPPLIER" ? "CR" : "DR",
+      isSystem: false,
+      partyId: party.id,
+    },
+  });
+}
+
 export async function createPartyWithLedger(
   tx: TxClient,
   params: {
@@ -135,32 +188,7 @@ export async function createPartyWithLedger(
     },
   });
 
-  const groupName = params.type === "SUPPLIER" ? "Sundry Creditors" : "Sundry Debtors";
-  let group = await tx.accountGroup.findUnique({
-    where: { companyId_name: { companyId: params.companyId, name: groupName } },
-  });
-  if (!group) {
-    group = await tx.accountGroup.create({
-      data: {
-        companyId: params.companyId,
-        name: groupName,
-        nature: params.type === "SUPPLIER" ? "LIABILITY" : "ASSET",
-        isSystem: true,
-      },
-    });
-  }
-
-  const ledger = await tx.ledger.create({
-    data: {
-      companyId: params.companyId,
-      groupId: group.id,
-      name: params.name.trim(),
-      openingBalance: 0,
-      openingType: params.type === "SUPPLIER" ? "CR" : "DR",
-      isSystem: false,
-      partyId: party.id,
-    },
-  });
+  const ledger = await ensurePartyLedger(tx, params.companyId, party);
 
   return { party, ledger };
 }
